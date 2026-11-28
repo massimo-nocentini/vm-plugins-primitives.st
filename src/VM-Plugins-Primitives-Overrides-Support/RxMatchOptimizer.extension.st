@@ -11,31 +11,31 @@ RxMatchOptimizer >> prefixLookupTesterOn: characters [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 RxMatchOptimizer >> prefixMapOf: characters [
-	"A ByteArray of 256 bytes whose byte at the code of a character plus 1 is 1 when the character is one of characters, else 0; or nil when one of characters is not a Character of code below 256"
+	"A ByteArray of 256 bytes whose byte at the code of a character plus 1 is 1 when the character is one of characters, else 0; or nil when one of characters is not a Character (its class is not Character) of code below 256"
 
 	| map |
 	map := ByteArray new: 256.
 	characters do: [ :each |
-		(each isCharacter and: [ each asInteger < 256 ]) ifFalse: [ ^ nil ].
+		(each class == Character and: [ each asInteger < 256 ]) ifFalse: [ ^ nil ].
 		map at: each asInteger + 1 put: 1 ].
 	^ map
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 RxMatchOptimizer >> prefixMapTesterOn: characters map: map [
-	"A block that answers what the block of Pharo's prefixTester for the prefixes characters (two or more, all Characters below 256, in upper case when the case is ignored) answers: a Character (its upper case when the case is ignored) answers whether the byte of map at its code plus 1 is 1 (false for a code of 256 or more), any other object whether it is in characters, by the same includes: as Pharo's block. map is the one of prefixMapOf: characters"
+	"A block that answers what the block of Pharo's prefixTester for the prefixes characters (two or more, all Characters below 256, in upper case when the case is ignored) answers: a Character (its upper case when the case is ignored) answers whether the byte of map at its code plus 1 is 1 (false for a code of 256 or more), any other object whether it is in characters, by the same includes: as Pharo's block. An object is a Character here when its class is Character: other objects can answer true to isCharacter (FileReference, DiskDirectoryEntry: a character device) and not understand asInteger. map is the one of prefixMapOf: characters"
 
 	^ ignoreCase
 		  ifTrue: [
 			  [ :char :matcher |
 			  | upper |
 			  upper := char asUppercase.
-			  upper isCharacter
+			  upper class == Character
 				  ifTrue: [ upper asInteger < 256 and: [ (map at: upper asInteger + 1) = 1 ] ]
 				  ifFalse: [ characters includes: upper ] ] ]
 		  ifFalse: [
 			  [ :char :matcher |
-			  char isCharacter
+			  char class == Character
 				  ifTrue: [ char asInteger < 256 and: [ (map at: char asInteger + 1) = 1 ] ]
 				  ifFalse: [ characters includes: char ] ] ]
 ]

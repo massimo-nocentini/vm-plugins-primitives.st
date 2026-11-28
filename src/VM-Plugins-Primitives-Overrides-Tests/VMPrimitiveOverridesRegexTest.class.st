@@ -1,5 +1,5 @@
 "
-I check the overrides of the regex matcher (`RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:`): every answer of the API of `RxMatcher` (matches, prefixes, searches, subexpressions and the positions of the markers, `matchesIn:`, `matchingRangesIn:`, copies with replaced or translated matches, splits, streams), and of the regex methods of String, is the one of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`. The patterns are those of the image's methods and of its tests, the delimiters of Microdown, and random ones; the texts are class comments, the strings of those methods, Microdown documents and random strings. The Microdown documents are also parsed both ways, and their trees compared. The blocks that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester` are compared with Pharo's on every character up to 1100, a test checks which uses of a matcher replace Pharo's block (only a search, after 16 positions), and one compares times: a group repeated over a long text (the markers are moved, not copied). The overrides need no plugin: nothing is skipped.
+I check the overrides of the regex matcher (`RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:`): every answer of the API of `RxMatcher` (matches, prefixes, searches, subexpressions and the positions of the markers, `matchesIn:`, `matchingRangesIn:`, copies with replaced or translated matches, splits, streams), and of the regex methods of String, is the one of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`. The patterns are those of the image's methods and of its tests, the delimiters of Microdown, and random ones; the texts are class comments, the strings of those methods, Microdown documents and random strings. The Microdown documents are also parsed both ways, and their trees compared. The blocks that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester` are compared with Pharo's on every character up to 1100 and on objects that answer true to `isCharacter` without being Characters (`VMPrimitiveOverridesCharacterLike`, a FileReference), which are also searched for in streams; the messages that the stream APIs send to a stream (`VMPrimitiveOverridesLogStream`) are those of Pharo's code, but for the number of `position` queries; a test checks which uses of a matcher replace Pharo's block (only a search, after 16 positions), and one compares times: a group repeated over a long text (the markers are moved, not copied). The overrides need no plugin: nothing is skipped.
 "
 Class {
 	#name : 'VMPrimitiveOverridesRegexTest',
@@ -319,9 +319,97 @@ VMPrimitiveOverridesRegexTest >> prefixPatterns [
 
 { #category : 'data' }
 VMPrimitiveOverridesRegexTest >> prefixProbes [
-	"The objects the prefix testers are tried on: every Character up to 1100 and some above, and objects that are not Characters (a stream on an Array gives them)"
+	"The objects the prefix testers are tried on: every Character up to 1100 and some above, and objects that are not Characters (a stream on an Array gives them), among them two that answer true to isCharacter (a FileReference of a character device, on Unix, and a VMPrimitiveOverridesCharacterLike)"
 
-	^ ((0 to: 1100) , #( 7838 8364 65313 65345 66560 ) collect: [ :each | Character value: each ]) , { 3. 'a'. #a. 1.5 }
+	^ ((0 to: 1100) , #( 7838 8364 65313 65345 66560 ) collect: [ :each | Character value: each ]) , { 3. 'a'. #a. 1.5 } , self characterLikes
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> characterLikes [
+	"Objects that are not Characters and answer true to isCharacter: a VMPrimitiveOverridesCharacterLike, and a FileReference of /dev/null (a character device on Unix; FileReference>>#isCharacter asks the file system)"
+
+	^ { VMPrimitiveOverridesCharacterLike new. '/dev/null' asFileReference }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRegexTest >> testCharacterLikes [
+	"A matcher searches a stream of objects that answer true to isCharacter without being Characters as Pharo's code does, also after 16 positions, once the optimizer looks the leading characters up in its map, and also when it searches again with VMPrimitiveOverrides hidden after that"
+
+	| mapped |
+	mapped := 0.
+	#( false true ) do: [ :ignoreCase |
+		self prefixPatterns do: [ :pattern |
+			self characterLikes do: [ :other |
+				| elements answer pharo matcher |
+				elements := (Array new: 20 withAll: $~) , { other } , (self wideCharacters first: 1) , #( $a $b $0 $~ ) , { other. $c. $~ }.
+				answer := [ :aMatcher |
+				          self attempt: [
+					          | stream |
+					          stream := elements readStream.
+					          {
+						          (aMatcher searchStream: stream).
+						          stream position.
+						          (aMatcher searchStream: stream).
+						          stream position.
+						          (aMatcher matchesIn: elements) asArray } ] ].
+				pharo := self pharo: [ answer value: (RxMatcher forString: pattern ignoreCase: ignoreCase) ].
+				matcher := RxMatcher forString: pattern ignoreCase: ignoreCase.
+				self
+					assert: (answer value: matcher) equals: pharo;
+					assert: (self pharo: [ answer value: matcher ]) equals: pharo.
+				((matcher instVarNamed: 'startOptimizer') instVarNamed: 'testBlock') method selector == #prefixMapTesterOn:map: ifTrue: [ mapped := mapped + 1 ] ] ] ].
+	self assert: mapped > 0
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRegexTest >> testStreamQueries [
+	"The overrides read the stream as Pharo's code does: the same next, peek, atEnd, position:, skip:, back and upToEnd, in the same order and with the same arguments, for every stream API of RxMatcher. Only the number of position queries differs: the links no longer save the position of the stream before they try (RxMatcher>>#currentState)"
+
+	| wide texts patterns apis |
+	wide := self wideCharacters.
+	texts := {
+		         ''. 'a'. 'b'. 'abc'. (String new: 24 withAll: $x) , 'ab'. (String new: 20 withAll: $q) , 'cd foo q w'.
+		         (String new: 40 withAll: $y) , 'ababab ab'. 'xxxxxxxxxxxxxxxxxyxxy'. 'aaaa bbbb cccc dddd aaa'.
+		         (WideString new: 20 withAll: wide first) , wide , 'abc' }.
+	patterns := (self prefixPatterns , #( '(a)|(b)' '((a)|(b))+' 'x*' '(x)*y' '()' '(a)' 'a(b)?c' '\bfoo\b' '^ab' 'ab$' '\<w' 'q\>' '[a-c]+d' '(?=a)a.' '(?!ab)a.' 'a.*b' '(ab|a)(bc|c)' '(a|b)*c' '.' '' )) select: [ :each | self isRegex: each ].
+	apis := {
+		        (#searchStream: -> [ :matcher :stream | matcher searchStream: stream ]).
+		        (#matchesStream: -> [ :matcher :stream | matcher matchesStream: stream ]).
+		        (#matchesStreamPrefix: -> [ :matcher :stream | matcher matchesStreamPrefix: stream ]).
+		        (#matchesOnStream:do: -> [ :matcher :stream |
+		         | matches |
+		         matches := OrderedCollection new.
+		         matcher matchesOnStream: stream do: [ :each | matches add: each ].
+		         matches asArray ]).
+		        (#copyStream:to:replacingMatchesWith: -> [ :matcher :stream |
+		         | out |
+		         out := WriteStream on: String new.
+		         matcher copyStream: stream to: out replacingMatchesWith: '<>'.
+		         out contents ]).
+		        (#copyStream:to:translatingMatchesUsing: -> [ :matcher :stream |
+		         | out |
+		         out := WriteStream on: String new.
+		         matcher copyStream: stream to: out translatingMatchesUsing: [ :each | each reversed ].
+		         out contents ]) }.
+	#( false true ) do: [ :ignoreCase |
+		patterns do: [ :pattern |
+			texts do: [ :text |
+				apis do: [ :api |
+					| run pharo fast |
+					run := [
+					       | matcher stream answer |
+					       matcher := RxMatcher forString: pattern ignoreCase: ignoreCase.
+					       stream := VMPrimitiveOverridesLogStream on: text.
+					       answer := self attempt: [ api value value: matcher value: stream ].
+					       {
+						       answer.
+						       stream position.
+						       (stream log reject: [ :each | each == #position ]) asArray } ].
+					pharo := self pharo: run.
+					fast := run value.
+					self
+						assert: fast = pharo
+						description: [ 'regex ' , pattern printString , ' ignoreCase ' , ignoreCase printString , ' on ' , text printString , ' by ' , api key , ': ' , fast printString , ' instead of ' , pharo printString ] ] ] ] ]
 ]
 
 { #category : 'tests' }
@@ -454,7 +542,7 @@ VMPrimitiveOverridesRegexTest >> wideAtoms [
 
 { #category : 'data' }
 VMPrimitiveOverridesRegexTest >> wideCharacters [
-	"e with an acute accent (233), y with a diaeresis (255, whose upper case is 376), A with a macron (256), alpha (945): around the map of 256 characters of the override of RxMatchOptimizer>>#prefixTester"
+	"e with an acute accent (233), y with a diaeresis (255, whose upper case is 376), A with a macron (256), alpha (945): around the map of 256 characters of RxMatchOptimizer>>#usePrefixMap"
 
 	^ String withAll: ({ 233. 255. 256. 945 } collect: [ :each | Character value: each ])
 ]
