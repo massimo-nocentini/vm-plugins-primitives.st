@@ -1,6 +1,13 @@
 Extension { #name : 'DateAndTime' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Dates-Support' }
+DateAndTime class >> vmPrimitiveInstancesRespondToAsDateAndTime [
+	"true for exactly me: DateAndTime>>#asDateAndTime; nil for my subclasses, which may answer otherwise (Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime)"
+
+	^ self == DateAndTime ifTrue: [ true ]
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Dates-Support' }
 DateAndTime class >> midnightOfJulianDayOrNil: aJulianDayNumber offset: aDuration [
 	"The DateAndTime that DateAndTime class>>#basicYear:month:day:hour:minute:second:nanoSecond:offset: makes for midnight of the day aJulianDayNumber (local time) at the offset aDuration, which DateAndTime>>#midnight answers for any time of that day; or nil when aJulianDayNumber is not a SmallInteger from 1721426 (1 January of the year 1) to 1e9 (27 November 2733194). In that range Pharo's julian day numbers of DateAndTime>>#dayMonthYearDo: and of DateAndTime class>>#basicYear:month:day:hour:minute:second:nanoSecond:offset: are inverses, and the dates of the first are valid for the second (Year class>>#isLeapYear: counts no year 0): checked for every day of the range"
 
@@ -108,15 +115,18 @@ DateAndTime class >> julianDayOfTranslatedJulianDayOrNil: aJulianDayNumber [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Dates-Support' }
 DateAndTime >> julianDayAfterMonthsOrNil: monthCount [
-	"The local julian day number of the DateAndTime that Date class>>#year:month:day: makes in Date>>#addMonths: for a Date that starts with me, for any day and any Integer monthCount: the year, month and day of Date>>#addMonths: from the date of DateAndTime>>#dayMonthYearDo: (its algorithm, here, on my local julian day number), then the julian day number of DateAndTime class>>#year:month:day:hour:minute:second:nanoSecond:offset:. Or nil when I am of a subclass, my julian day number or my seconds are not SmallIntegers, my offset is not a Duration, monthCount is not a SmallInteger, a LargePositiveInteger or a LargeNegativeInteger, my local julian day number is not a SmallInteger, or the day of the month is before 1 (for which Pharo's code signals a DateError)"
+	"The local julian day number of the DateAndTime that Date class>>#year:month:day: makes in Date>>#addMonths: for a Date that starts with me, for any day and any Integer monthCount: the year, month and day of Date>>#addMonths: from the date of DateAndTime>>#dayMonthYearDo: (its algorithm, here, on my local julian day number), then the julian day number of DateAndTime class>>#year:month:day:hour:minute:second:nanoSecond:offset:. Or nil when I am of a subclass, my julian day number, my seconds or the seconds of my offset are not SmallIntegers, my offset is not a Duration, monthCount is not a SmallInteger, a LargePositiveInteger or a LargeNegativeInteger, my local julian day number is not a SmallInteger, or the day of the month is before 1 (for which Pharo's code signals a DateError)"
 
-	| localDay l n i j monthDay monthIndex fullYear year month day p q r s |
+	| offsetSeconds localDay l n i j monthDay monthIndex fullYear year month day p q r s |
 	(self class == DateAndTime and: [
 		 julianDayNumber class == SmallInteger and: [ seconds class == SmallInteger and: [ offset class == Duration ] ] ]) ifFalse: [ ^ nil ].
 	(monthCount class == SmallInteger or: [ monthCount class == LargePositiveInteger or: [ monthCount class == LargeNegativeInteger ] ])
 		ifFalse: [ ^ nil ].
+	"the seconds of the offset are a SmallInteger, so that the sum below signals nothing, which Pharo's code would signal at each of its four reads of the day"
+	offsetSeconds := offset asSeconds.
+	offsetSeconds class == SmallInteger ifFalse: [ ^ nil ].
 	"DateAndTime>>#julianDayNumber, the day that DateAndTime>>#dayMonthYearDo: reads, with the floor of the quotient as //"
-	localDay := julianDayNumber + (seconds + offset asSeconds // SecondsInDay).
+	localDay := julianDayNumber + (seconds + offsetSeconds // SecondsInDay).
 	localDay class == SmallInteger ifFalse: [ ^ nil ].
 	"DateAndTime>>#dayMonthYearDo:"
 	l := localDay + 68569.

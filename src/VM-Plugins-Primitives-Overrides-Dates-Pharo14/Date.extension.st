@@ -6,8 +6,9 @@ Date >> addDays: dayCount [
 
 	"Override of Pharo's method (System-Time): for a Date and a SmallInteger, DateAndTime>>#midnightAfterDaysOrNil: makes the start of the answer as DateAndTime>>#+, #asDate, Date class>>#starting: and DateAndTime>>#midnight make it, without the DateAndTime and the Durations in between; else Pharo's code below, unchanged, runs"
 
-	(VMPrimitiveDateOverrides active == true and: [ self class == Date and: [ start class == DateAndTime ] ]) ifTrue: [
-		(start midnightAfterDaysOrNil: dayCount) ifNotNil: [ :midnight |
-			^ Date starting: midnight duration: (Duration days: 1) ] ].
+	self class == Date ifTrue: [
+		(VMPrimitiveDateOverridesActive == true and: [ start class == DateAndTime ]) ifTrue: [
+			(start midnightAfterDaysOrNil: dayCount) ifNotNil: [ :midnight |
+				^ Date starting: midnight duration: (Duration days: 1) ] ] ].
 	^ (self asDateAndTime + dayCount days) asDate
 ]

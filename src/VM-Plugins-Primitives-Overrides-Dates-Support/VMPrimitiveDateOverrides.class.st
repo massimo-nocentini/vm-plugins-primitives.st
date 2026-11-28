@@ -3,55 +3,49 @@ I hold what the overrides of the arithmetic of dates share: their switch and the
 
 None of these packages is in an older version of `BaselineOfVMPluginsPrimitives`, and none of their methods is in an older package: loading an older version over this one (or a branch of the repository made before the dates) leaves them as they are, and the dates keep working.
 
-- `VMPrimitiveDateOverrides active` is the switch that the overrides read, as `active == true`: a quick method that answers a class-side variable, without a frame, which matters where the fast path saves only a few sends (`dayMonthYearDo:` of a midnight). It is nil before I am initialized (Pharo's code then runs), and false while `VMPrimitiveOverrides hidden: true`, which sets it through `hidden:`.
+- The switch is the value of the global variable `VMPrimitiveDateOverridesActive`, which the overrides read as `VMPrimitiveDateOverridesActive == true`, without a message: true when `VMPrimitiveOverrides` is not hidden, false while `VMPrimitiveOverrides hidden: true` (which sets it through my `hidden:`), nil after I am removed from the system (my `unload`), and Pharo's code runs unless it is true. My package can therefore be removed and loaded again while the overrides stay: they do not send a message to me, nor any method of my package, until my `initialize` has set the switch again. `active` answers it, for the tests.
+- `Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime` is the shortcut of `respondsTo: #asDateAndTime` that the subtractions send to the class of their operand: nil (ask `respondsTo:`) for every class but those of Pharo whose answer is known (see `respondsToAsDateAndTime:`), one comparison for a subclass of those.
 
 Unloading these packages removes the methods of Pharo they replaced (Monticello does not put back the method an extension replaced), which Pharo needs: see the README.
 "
 Class {
 	#name : 'VMPrimitiveDateOverrides',
 	#superclass : 'Object',
-	#classInstVars : [
-		'active'
-	],
 	#category : 'VM-Plugins-Primitives-Overrides-Dates-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Dates-Support'
 }
 
 { #category : 'switch' }
 VMPrimitiveDateOverrides class >> active [
-	"true when the overrides of dates run their fast paths, that is when VMPrimitiveOverrides is not hidden; false when hidden; nil before I am initialized. Sent, with == true, by every override of dates: a quick return of a variable, without a frame"
+	"The switch of the overrides of dates, the value of the global variable VMPrimitiveDateOverridesActive, which they read: true when they run their fast paths, that is when VMPrimitiveOverrides is not hidden; false when hidden; nil before I am initialized and after I am removed"
 
-	^ active
+	^ Smalltalk globals at: #VMPrimitiveDateOverridesActive ifAbsent: [ nil ]
 ]
 
 { #category : 'switch' }
 VMPrimitiveDateOverrides class >> hidden: aBoolean [
 	"true: the overrides of dates run Pharo's code. Sent by VMPrimitiveOverrides class>>#hidden:"
 
-	active := aBoolean ~~ true
+	Smalltalk globals at: #VMPrimitiveDateOverridesActive put: aBoolean ~~ true
 ]
 
 { #category : 'class initialization' }
 VMPrimitiveDateOverrides class >> initialize [
 
-	active := VMPrimitiveOverrides hidden not
+	self hidden: VMPrimitiveOverrides hidden
 ]
 
 { #category : 'chronology' }
 VMPrimitiveDateOverrides class >> respondsToAsDateAndTime: anObject [
-	"What anObject respondsTo: #asDateAndTime answers (Object>>#respondsTo:, Behavior>>#canUnderstand:), when the class of anObject is exactly one of Pharo's: true for a Date, a DateAndTime, a Month, a Week, a Year, a Schedule or a Timespan (Timespan>>#asDateAndTime, DateAndTime>>#asDateAndTime); for a Duration or a number of Pharo's classes (SmallInteger, LargePositiveInteger, LargeNegativeInteger, SmallFloat64, BoxedFloat64, Fraction, ScaledDecimal), whether a class of its chain has a method #asDateAndTime (Pharo's have not, an extension may add one), looked up in the method dictionaries, in a loop. nil for anything else, of which Timespan>>#- and DateAndTime>>#- ask respondsTo: as Pharo's code does: nil, proxies, the subclasses of these classes and every other class"
+	"What anObject respondsTo: #asDateAndTime answers (Object>>#respondsTo:, Behavior>>#canUnderstand:), when the class of anObject is exactly one of Pharo's: true for a Date, a DateAndTime, a Month, a Week, a Year, a Schedule or a Timespan (Timespan>>#asDateAndTime, DateAndTime>>#asDateAndTime); for a Duration, a Time, a number of Pharo's classes (SmallInteger, LargePositiveInteger, LargeNegativeInteger, SmallFloat64, BoxedFloat64, Fraction, ScaledDecimal) or a string of Pharo's classes (ByteString, WideString, ByteSymbol, WideSymbol), whether a class of its chain has a method #asDateAndTime (Pharo's Durations and numbers have not, an extension may add one), looked up in the method dictionaries, in a loop. nil for anything else, of which Timespan>>#- and DateAndTime>>#- ask respondsTo: as Pharo's code does: nil, proxies, the subclasses of these classes and every other class. The subtractions send Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime to the class of their operand, as here"
 
-	| class |
-	class := anObject class.
-	(class == Date or: [ class == DateAndTime ]) ifTrue: [ ^ true ].
-	(class == Duration or: [ class == SmallInteger ]) ifFalse: [
-		(class == Month or: [ class == Week or: [ class == Year or: [ class == Timespan or: [ class == Schedule ] ] ] ]) ifTrue: [ ^ true ].
-		(class == SmallFloat64 or: [
-			 class == BoxedFloat64 or: [
-				 class == Fraction or: [ class == LargePositiveInteger or: [ class == LargeNegativeInteger or: [ class == ScaledDecimal ] ] ] ] ])
-			ifFalse: [ ^ nil ] ].
-	[ class == nil ] whileFalse: [
-		(class methodDict includesKey: #asDateAndTime) ifTrue: [ ^ true ].
-		class := class superclass ].
-	^ false
+	^ anObject class vmPrimitiveInstancesRespondToAsDateAndTime
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveDateOverrides class >> unload [
+	"Sent when I am removed from the system (Class>>#removeFromSystem:, before the extension methods of my package are removed): the switch becomes nil, so that the overrides of dates run Pharo's code and send none of the methods of my package, which are removed, then loaded again with me, before my initialize sets the switch"
+
+	(Smalltalk globals includesKey: #VMPrimitiveDateOverridesActive) ifTrue: [
+		Smalltalk globals at: #VMPrimitiveDateOverridesActive put: nil ]
 ]

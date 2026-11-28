@@ -179,7 +179,7 @@ VMPrimitiveOverrides class >> hidden [
 
 { #category : 'switch' }
 VMPrimitiveOverrides class >> hidden: aBoolean [
-	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates read their own copy of the switch, VMPrimitiveDateOverrides class>>#active, set here when their package VM-Plugins-Primitives-Overrides-Dates-Support is loaded"
+	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates read their own copy of the switch, the global variable VMPrimitiveDateOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: when their package VM-Plugins-Primitives-Overrides-Dates-Support is loaded"
 
 	Hidden := aBoolean.
 	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ]
