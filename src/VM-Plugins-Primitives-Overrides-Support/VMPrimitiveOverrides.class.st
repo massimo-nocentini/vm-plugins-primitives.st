@@ -12,20 +12,22 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` of `SourceFileArray` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`) and of `FilesSourcesManager` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`), behind `sourceCode` and `timeStamp`, keep the buffer of the read-only copy of the sources instead of discarding it before every read (`readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:`), and `SourceFile>>#getPreambleAt:`, behind `timeStamp`, looks for the `$!` in the buffer instead of refilling it at every byte it moves back (`SourceFile>>#preambleFromBufferAt:`): no primitive, the same answers;
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
+- `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
 - the arithmetic of dates (`Timespan>>#-`, `Date>>#addDays:`, `#addMonths:`, `DateAndTime>>#+`, `#dayMonthYearDo:` and, in Pharo 12 and 13, `DateAndTime>>#-`) is overridden by the packages `VM-Plugins-Primitives-Overrides-Dates` and those of its versions, with `VMPrimitiveDateOverrides`, which need no plugin and none of my methods but `hidden`, so that loading an older version of these packages leaves them as they are.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default, for the dates too (`VMPrimitiveDateOverrides class>>#hidden:`).
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), and one with the printing of Floats and the reading of numbers (1.3) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`).
 
-Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back.
+Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back. Removing the extension `Integer>>#gcd:` alone (`MCMethodDefinition>>#unload`) leaves the `gcd:` of a LargeInteger, and so the arithmetic of Fractions with a LargeInteger part, raising a MessageNotUnderstood until Pharo's method is back.
 "
 Class {
 	#name : 'VMPrimitiveOverrides',
 	#superclass : 'Object',
 	#classVars : [
 		'Base64Maps',
+		'GcdSmallBytes',
 		'Hidden',
 		'Plugins',
 		'PluginsSession'
@@ -144,6 +146,20 @@ VMPrimitiveOverrides class >> hasFloatPrinting [
 	^ self plugins at: #floatPrinting
 ]
 
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> gcdSmallBytes [
+	"Sent by Integer>>#gcd: before its primitive. nil: Pharo's code must run (hidden, or a VM whose LargeIntegers plugin has no primDigitGcd, whose failing call would cost more than the gcd of small operands). Else the byte count of the normalized receivers below 2^63 in magnitude that, with a nonzero SmallInteger argument, take Euclid's steps of SmallInteger>>#gcd: after one \\ of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more: 8 on 64-bit Cog, whose JIT computes that \\ on 64-bit integers and the steps faster than the call of the primitive, and where that call on two SmallIntegers costs less than a step of Pharo's code and its setup (per call, Pharo's code / the override: ((2 raisedTo: 63) - 1) gcd: (2 raisedTo: 31) 170 / 106 ns; random 8-bit arguments 232 / 163, 59-bit ones 710 / 255; a gcd of 40 bits that ends Euclid one step after the two, x = q a + 2 r with a = 3 r, 181 / 150), 0 elsewhere (the interpreter of the WebAssembly VM gains with the primitive on every shape, the steps there only on the shortest Euclids; 32-bit Cog, not measured, calls the primitive). A class variable, which #updateGcd sets: a session check, as in #plugins, would cost a tenth of the cheapest gcd:"
+
+	^ GcdSmallBytes
+]
+
+{ #category : 'plugins' }
+VMPrimitiveOverrides class >> hasGcd [
+	"Whether the VM's LargeIntegers plugin has primDigitGcd"
+
+	^ self plugins at: #gcd
+]
+
 { #category : 'plugins' }
 VMPrimitiveOverrides class >> hasNumberParsing [
 	"Whether the VM has a UtilsPlugin with primitive_parsenumber (version 1.3 or later)"
@@ -225,7 +241,8 @@ VMPrimitiveOverrides class >> hidden: aBoolean [
 	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates read their own copy of the switch, the global variable VMPrimitiveDateOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: when their package VM-Plugins-Primitives-Overrides-Dates-Support is loaded"
 
 	Hidden := aBoolean.
-	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ]
+	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ].
+	self updateGcd
 ]
 
 { #category : 'class initialization' }
@@ -233,7 +250,9 @@ VMPrimitiveOverrides class >> initialize [
 
 	Hidden := false.
 	Base64Maps := nil.
-	PluginsSession := nil
+	PluginsSession := nil.
+	self updateGcd.
+	SessionManager default registerUserClassNamed: self name
 ]
 
 { #category : 'plugins' }
@@ -247,6 +266,7 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #printing put: (0 primPrintBase: 10 length: 0 mode: 0) = '0';
 			           at: #floatPrinting put: (1.5 primPrintMode: 1) = '1.5';
 			           at: #numberParsing put: ('1.5' readStream primNextNumberMode: 0 maxExponent: 0) = 1.5;
+			           at: #gcd put: (12 primDigitGcd: 18) = 6;
 			           yourself.
 		PluginsSession := Smalltalk session ].
 	^ Plugins
@@ -292,6 +312,13 @@ VMPrimitiveOverrides class >> primTimSortInfo [
 	^ nil
 ]
 
+{ #category : 'system startup' }
+VMPrimitiveOverrides class >> startUp: isImageStarting [
+	"The image may start on another VM: #gcdSmallBytes again"
+
+	self updateGcd
+]
+
 { #category : 'reading' }
 VMPrimitiveOverrides class >> readNumber: aStringOrStream mode: mode [
 	"The number at the start of aStringOrStream, a ByteString or a ReadStream (exactly) on one, as NumberParser reads it (mode 0, nextNumber with the setting maxExponent; mode 1, nextIntegerBase: 10), the stream left after it, when the UtilsPlugin reads it (ReadStream>>#primNextNumberMode:maxExponent:); else nil, the stream unchanged"
@@ -325,6 +352,24 @@ VMPrimitiveOverrides class >> stringClasses [
 		  ByteSymbol.
 		  WideString.
 		  WideSymbol }
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveOverrides class >> unload [
+
+	SessionManager default unregisterClassNamed: self name
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> updateGcd [
+	"Set #gcdSmallBytes from the switch, the VM's plugin and its JIT"
+
+	GcdSmallBytes := (self hidden not and: [ self hasGcd ])
+		                 ifTrue: [
+			                 (Smalltalk vm isRunningCogit and: [ Smalltalk wordSize = 8 ])
+				                 ifTrue: [ 8 ]
+				                 ifFalse: [ 0 ] ]
+		                 ifFalse: [ nil ]
 ]
 
 { #category : 'switch' }
