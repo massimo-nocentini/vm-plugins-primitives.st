@@ -1,5 +1,5 @@
 "
-I check the overrides of the regex matcher (`RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:`, `RxMatchOptimizer>>#prefixTester`): every answer of the API of `RxMatcher` (matches, prefixes, searches, subexpressions and the positions of the markers, `matchesIn:`, `matchingRangesIn:`, copies with replaced or translated matches, splits, streams), and of the regex methods of String, is the one of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`. The patterns are those of the image's methods and of its tests, the delimiters of Microdown, and random ones; the texts are class comments, the strings of those methods, Microdown documents and random strings. The Microdown documents are also parsed both ways, and their trees compared. The blocks of the override of `RxMatchOptimizer>>#prefixTester` are compared with Pharo's on every character up to 1100, before and after their map is built, and two tests compare times: a group repeated over a long text (the markers are moved, not copied), and the building of matchers (the map is built only at the 16th position tried). The overrides need no plugin: nothing is skipped.
+I check the overrides of the regex matcher (`RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:`): every answer of the API of `RxMatcher` (matches, prefixes, searches, subexpressions and the positions of the markers, `matchesIn:`, `matchingRangesIn:`, copies with replaced or translated matches, splits, streams), and of the regex methods of String, is the one of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`. The patterns are those of the image's methods and of its tests, the delimiters of Microdown, and random ones; the texts are class comments, the strings of those methods, Microdown documents and random strings. The Microdown documents are also parsed both ways, and their trees compared. The blocks that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester` are compared with Pharo's on every character up to 1100, a test checks which uses of a matcher replace Pharo's block (only a search, after 16 positions), and one compares times: a group repeated over a long text (the markers are moved, not copied). The overrides need no plugin: nothing is skipped.
 "
 Class {
 	#name : 'VMPrimitiveOverridesRegexTest',
@@ -295,17 +295,6 @@ VMPrimitiveOverridesRegexTest >> assertTimeOf: aBlock atMost: aNumber [
 ]
 
 { #category : 'helpers' }
-VMPrimitiveOverridesRegexTest >> mapOf: aBlock [
-	"The map of 256 bytes that the block of RxMatchOptimizer>>#prefixMapTesterOn: has built, or nil: it is kept in the vector of the temporaries that the block shares with its method, one of its copied values"
-
-	1 to: aBlock numCopiedValues do: [ :index |
-		| value |
-		value := aBlock copiedValueAt: index.
-		value class == Array ifTrue: [ value do: [ :each | each class == ByteArray ifTrue: [ ^ each ] ] ] ].
-	^ nil
-]
-
-{ #category : 'helpers' }
 VMPrimitiveOverridesRegexTest >> microsecondsToRun: aBlock [
 
 	| start |
@@ -336,48 +325,71 @@ VMPrimitiveOverridesRegexTest >> prefixProbes [
 ]
 
 { #category : 'tests' }
-VMPrimitiveOverridesRegexTest >> testPrefixMapIsLazy [
-	"The override of RxMatchOptimizer>>#prefixTester builds its map at the 16th call of its block only, never for a prefix that is not a Character below 256, and building a matcher (asRegex, matchesRegex: of short strings) takes no longer than with Pharo's code"
+VMPrimitiveOverridesRegexTest >> testPrefixMapSwitch [
+	"Building a matcher and matching (matches:, matchesPrefix:, matchesRegex:) run Pharo's code only: RxMatchOptimizer>>#prefixTester is Pharo's, and its block stays in the optimizer. A search (search:, copyWithRegex:) puts the block of usePrefixMap in its place only after 16 positions with more to try, also for a matcher built with Pharo's code, and not while VMPrimitiveOverrides hidden; a second search keeps it. When a prefix is not a Character below 256, that block is Pharo's: the same bytecodes"
 
-	| words |
+	| short long |
+	self assert: (RxMatchOptimizer >> #prefixTester) package name equals: 'Regex-Core'.
+	short := String new: 16 withAll: $~.
+	long := String new: 17 withAll: $~.
 	#( false true ) do: [ :ignoreCase |
 		self prefixPatterns do: [ :pattern |
-			| optimizer block characters |
-			optimizer := RxMatchOptimizer new initialize: (RxParser new parse: pattern) ignoreCase: ignoreCase.
-			block := optimizer prefixTester.
-			characters := (optimizer instVarNamed: 'prefixes') collect: [ :each | ignoreCase ifTrue: [ each asUppercase ] ifFalse: [ each ] ].
-			characters size > 1 ifTrue: [
-				| mappable |
-				mappable := characters allSatisfy: [ :each | each asInteger < 256 ].
-				15 timesRepeat: [ block value: $a value: nil ].
-				self assert: (self mapOf: block) isNil description: pattern , ' builds its map before the 16th call'.
-				block value: $a value: nil.
-				self assert: (self mapOf: block) notNil equals: mappable.
-				100 timesRepeat: [ block value: $a value: nil ].
-				self assert: (self mapOf: block) notNil equals: mappable ] ] ].
-	self assertTimeOf: [ 2000 timesRepeat: [ '[a-z]+@[a-z]+\.com' asRegex ] ] atMost: 1.04.
-	self assertTimeOf: [ 3000 timesRepeat: [ '[0-9]+' asRegex ] ] atMost: 1.04.
-	words := (1 to: 3000) collect: [ :index | String new: index \\ 9 + 1 withAll: (Character value: 97 + (index * 7 \\ 26)) ].
-	self assertTimeOf: [ words count: [ :each | each matchesRegex: '[a-m][a-z]*' ] ] atMost: 1.04
+			| characters block matcher optimizer mappable |
+			characters := (RxMatchOptimizer new initialize: (RxParser new parse: pattern) ignoreCase: ignoreCase) instVarNamed: 'prefixes'.
+			ignoreCase ifTrue: [ characters := characters collect: [ :each | each asUppercase ] ].
+			mappable := characters allSatisfy: [ :each | each asInteger < 256 ].
+			#( #matches: #matchesPrefix: #search: #copyHidden #searchHidden ) do: [ :use |
+				matcher := RxMatcher forString: pattern ignoreCase: ignoreCase.
+				optimizer := matcher instVarNamed: 'startOptimizer'.
+				block := optimizer instVarNamed: 'testBlock'.
+				self assert: block method selector equals: #prefixTester.
+				use = #copyHidden ifTrue: [ self pharo: [ matcher copy: long , long replacingMatchesWith: '' ] ].
+				use = #searchHidden ifTrue: [ self pharo: [ matcher search: long , long ] ].
+				(#( #matches: #matchesPrefix: ) includes: use) ifTrue: [ matcher perform: use with: long , long ].
+				use = #search: ifTrue: [ matcher search: short ].
+				self assert: (optimizer instVarNamed: 'testBlock') == block description: [ pattern , ' ' , use , ' replaced the block of Pharo''s prefixTester' ] ].
+			#( #search: #copy:replacingMatchesWith: #built ) do: [ :use |
+				| swapped |
+				use = #built
+					ifTrue: [
+						matcher := self pharo: [ RxMatcher forString: pattern ignoreCase: ignoreCase ].
+						matcher search: long ]
+					ifFalse: [
+						matcher := RxMatcher forString: pattern ignoreCase: ignoreCase.
+						use = #search:
+							ifTrue: [ matcher search: long ]
+							ifFalse: [ matcher copy: long replacingMatchesWith: '' ] ].
+				optimizer := matcher instVarNamed: 'startOptimizer'.
+				swapped := optimizer instVarNamed: 'testBlock'.
+				self
+					assert: swapped method selector
+					equals: (mappable ifTrue: [ #prefixMapTesterOn:map: ] ifFalse: [ #prefixLookupTesterOn: ]).
+				mappable ifFalse: [
+					block := (RxMatchOptimizer new initialize: (RxParser new parse: pattern) ignoreCase: ignoreCase) instVarNamed: 'testBlock'.
+					self
+						assert: swapped compiledBlock bytecodes equals: block compiledBlock bytecodes;
+						assert: swapped numCopiedValues equals: block numCopiedValues ].
+				matcher search: long , long.
+				optimizer usePrefixMap.
+				self assert: (optimizer instVarNamed: 'testBlock') identicalTo: swapped ] ] ]
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesRegexTest >> testPrefixTester [
-	"The block of the override of RxMatchOptimizer>>#prefixTester answers what Pharo's block answers, or the same error, for every probe, at its first call (before its map) and after 16 calls (with its map)"
+	"The block that RxMatchOptimizer>>#usePrefixMap puts in place of the block of Pharo's prefixTester answers what Pharo's block answers, or the same error, for every probe"
 
 	#( false true ) do: [ :ignoreCase |
 		self prefixPatterns do: [ :pattern |
-			| optimizer pharo warm |
+			| optimizer pharo fast |
 			optimizer := RxMatchOptimizer new initialize: (RxParser new parse: pattern) ignoreCase: ignoreCase.
-			pharo := self pharo: [ optimizer prefixTester ].
-			warm := optimizer prefixTester.
-			20 timesRepeat: [ warm value: $a value: nil ].
+			pharo := optimizer instVarNamed: 'testBlock'.
+			optimizer usePrefixMap.
+			fast := optimizer instVarNamed: 'testBlock'.
+			self deny: fast identicalTo: pharo.
 			self prefixProbes do: [ :probe |
-				| expected |
-				expected := self attempt: [ pharo value: probe value: nil ].
 				self
-					assert: (self attempt: [ optimizer prefixTester value: probe value: nil ]) equals: expected;
-					assert: (self attempt: [ warm value: probe value: nil ]) equals: expected ] ] ]
+					assert: (self attempt: [ fast value: probe value: nil ])
+					equals: (self attempt: [ pharo value: probe value: nil ]) ] ] ]
 ]
 
 { #category : 'tests' }

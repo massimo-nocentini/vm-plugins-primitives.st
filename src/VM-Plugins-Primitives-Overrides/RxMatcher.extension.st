@@ -3,13 +3,21 @@ Extension { #name : 'RxMatcher' }
 { #category : '*VM-Plugins-Primitives-Overrides' }
 RxMatcher >> proceedSearchingStream: aStream [
 
-	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind copyWithRegex:matchesReplacedWith: and copyWithRegex:matchesTranslatedUsing:: tryMatch makes new markers at every position tried; the fast path tries the positions after a failure that left the markers empty with tryMatchAgain, which keeps them. Same answer, position and markers as the code below, unchanged, which runs when VMPrimitiveOverrides hidden"
+	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind copyWithRegex:matchesReplacedWith: and copyWithRegex:matchesTranslatedUsing:: tryMatch makes new markers at every position tried; the fast path tries the positions after a failure that left the markers empty with tryMatchAgain, which keeps them, and after 16 positions, with more to try, lets the optimizer look several leading characters up in a map (RxMatchOptimizer>>#usePrefixMap). Same answer, position and markers as the code below, unchanged, which runs when VMPrimitiveOverrides hidden"
 
 	| position |
 	VMPrimitiveOverrides hidden ifFalse: [
-		| again |
+		| again tries |
 		position := aStream position.
 		again := false.
+		tries := 0.
+		[ tries < 16 and: [ aStream atEnd not ] ] whileTrue: [
+			(again ifTrue: [ self tryMatchAgain ] ifFalse: [ self tryMatch ]) ifTrue: [ ^ true ].
+			again ifFalse: [ again := self markersAreEmpty ].
+			aStream position: position; next.
+			position := aStream position.
+			tries := tries + 1 ].
+		aStream atEnd ifFalse: [ startOptimizer ifNotNil: [ :optimizer | optimizer usePrefixMap ] ].
 		[ aStream atEnd ] whileFalse: [
 			(again ifTrue: [ self tryMatchAgain ] ifFalse: [ self tryMatch ]) ifTrue: [ ^ true ].
 			again ifFalse: [ again := self markersAreEmpty ].
@@ -32,10 +40,11 @@ RxMatcher >> searchStream: aStream [
 	After the search has occurred, stop positioned after the end of the
 	matched substring. Answer a Boolean indicating success."
 
-	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind search:, matchesIn:, matchingRangesIn:, split:indicesDo: and the inline parser of Microdown: tryMatch makes new markers at every position tried; the fast path tries the positions after the first with tryMatchAgain, which keeps the empty markers that the failure of the first left (the first has no markers before it to be a duplicate of). Same answer, position and markers as the code below, unchanged, which runs when VMPrimitiveOverrides hidden"
+	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind search:, matchesIn:, matchingRangesIn:, split:indicesDo: and the inline parser of Microdown: tryMatch makes new markers at every position tried; the fast path tries the positions after the first with tryMatchAgain, which keeps the empty markers that the failure of the first left (the first has no markers before it to be a duplicate of), and after 16 positions, with more to try, lets the optimizer look several leading characters up in a map (RxMatchOptimizer>>#usePrefixMap). Same answer, position and markers as the code below, unchanged, which runs when VMPrimitiveOverrides hidden"
 
 	| position |
 	VMPrimitiveOverrides hidden ifFalse: [
+		| tries |
 		stream := aStream.
 		position := aStream position.
 		markerPositions := nil.
@@ -43,6 +52,13 @@ RxMatcher >> searchStream: aStream [
 		self tryMatch ifTrue: [ ^ true ].
 		aStream position: position; next.
 		position := aStream position.
+		tries := 1.
+		[ tries < 16 and: [ aStream atEnd not ] ] whileTrue: [
+			self tryMatchAgain ifTrue: [ ^ true ].
+			aStream position: position; next.
+			position := aStream position.
+			tries := tries + 1 ].
+		aStream atEnd ifFalse: [ startOptimizer ifNotNil: [ :optimizer | optimizer usePrefixMap ] ].
 		[ aStream atEnd ] whileFalse: [
 			self tryMatchAgain ifTrue: [ ^ true ].
 			aStream position: position; next.
