@@ -1,5 +1,7 @@
 "
-I check the overrides of `VM-Plugins-Primitives-Overrides`: each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. The comparisons of sorting and base64 are skipped when the VM has no TimSortPlugin or SimdUTFPlugin (`testPlugins` says which it has); the others run on any VM.
+I check the overrides of `VM-Plugins-Primitives-Overrides`: each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. The comparisons of sorting and base64 are skipped when the VM has no TimSortPlugin or SimdUTFPlugin, those of the printing and the reading of numbers without a UtilsPlugin of version 1.2 or 1.3 (`testPlugins` says which it has); the others run on any VM.
+
+Floats are compared by their bits (`comparable:`), so that -0.0 is not 0.0, and the readers of numbers by their answers, the classes of their errors, and where they leave their streams (`outcomesOfReading:`).
 "
 Class {
 	#name : 'VMPrimitiveOverridesTest',
@@ -65,6 +67,16 @@ QUJD' 'QU JD' 'QUJD	' 'QQ==
 	^ inputs
 ]
 
+{ #category : 'helpers' }
+VMPrimitiveOverridesTest >> comparable: anObject [
+	"anObject, or for a Float its class name and bits (-0.0, NaNs), for a ScaledDecimal its printString too, and for an Array its elements so"
+
+	anObject isFloat ifTrue: [ ^ { #Float. anObject asIEEE64BitWord } ].
+	anObject isNumber ifTrue: [ ^ { anObject class name. anObject. anObject printString } ].
+	anObject class == Array ifTrue: [ ^ anObject collect: [ :each | self comparable: each ] ].
+	^ anObject
+]
+
 { #category : 'data' }
 VMPrimitiveOverridesTest >> encoders [
 	"The configurations of ZnBase64Encoder to compare"
@@ -89,9 +101,110 @@ VMPrimitiveOverridesTest >> encoders [
 ]
 
 { #category : 'helpers' }
+VMPrimitiveOverridesTest >> exactDecimalOf: aFraction [
+	"The decimal digits of aFraction > 0, whose denominator is a power of 2, all of them: '0.000123', '12.5', '7.0'"
+
+	| k digits point |
+	k := aFraction denominator highBit - 1.
+	digits := (aFraction numerator * (5 raisedTo: k)) printString.
+	k = 0 ifTrue: [ ^ digits , '.0' ].
+	point := digits size - k.
+	^ point <= 0
+		  ifTrue: [ '0.' , (String new: point negated withAll: $0) , digits ]
+		  ifFalse: [ (digits copyFrom: 1 to: point) , '.' , (digits copyFrom: point + 1 to: digits size) ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesTest >> floatsToPrint [
+	"Zeros, infinities, NaN, the bounds, powers of two and their neighbours, a tie, values i / 7.0, decimals and random bit patterns of every exponent (subnormals too), with both signs"
+
+	| floats |
+	floats := OrderedCollection new.
+	floats addAll: {
+			0.0. Float negativeZero. Float infinity. Float negativeInfinity. Float nan.
+			Float fmin. Float fminNormalized. Float fmax. Float fminNormalized predecessor. Float fmin successor.
+			1.0. 0.1. 0.5. 2.0. 10.0. 100.0. 1.0e-3. 1.0e-4. 1.0e-5. 1.0e6. 1.0e7. 123456.0. 1234567.0. 0.001234. 9.999999999999999e22. 1.0e23.
+			24.3305206298828125. 5.0e-324. 4503599627370496.0. 9007199254740992.0. 9007199254740993.0. 100 factorial asFloat. 1/3.0. 2 sqrt. Float pi. Float e }.
+	-1074 to: 1023 by: 7 do: [ :k |
+		| f |
+		f := 2.0 timesTwoPower: k - 1.
+		floats add: f; add: f predecessor; add: f successor ].
+	1 to: 300 do: [ :i | floats add: i / 7.0; add: i / 1000.0; add: i * 1.0e15 ].
+	300 timesRepeat: [ floats add: (Float fromIEEE64Bit: self randomBits64) ].
+	^ floats , (floats collect: [ :each | each negated ])
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesTest >> grammarInputs [
+	"Strings that NumberParser reads one way or another: Integers, exponents, Floats, the stops before a point or an exponent letter, radixes, scales, separators (Pharo 13 to 15) and errors"
+
+	^ #( '123' '-123' '-0' '007' '12abc' '12.e5' '12.' '-12.x' '12 .5' '1e2' '1d2' '1q2' '-3e3' '1e' '1e-' '1e+5' '1E5' '1e-0' '1e2s' '1e2s2' '0e10000' '0e10001'
+	     '1152921504606846975' '-1152921504606846975' '1152921504606846976' '-1152921504606846976' '115292150460684697e1' '99999999999999999999' '-99999999999999999999'
+	     '1.5' '-1.5' '1.5e2' '1.5d2' '1.5q-2' '1.5e' '1.5e-' '1.5ex' '1.5e+5' '1.5E5' '1.5e2s2' '1.5es' '1.5.5' '0.1' '-0.0' '0.0' '-0.000e5' '0.0e99999' '1.0e10000' '1.0e10001'
+	     '2.2250738585072014e-308' '2.2250738585072011e-308' '1.7976931348623157e308' '1.7976931348623158e308' '1.7976931348623159e308' '1.0e309'
+	     '4.9e-324' '2.4703282292062327e-324' '2.4703282292062328e-324' '1.0e-400' '1.0e400' '-1.0e400' '9007199254740993.0' '9007199254740993.00000000000000000001'
+	     '123456789012345678901234567890.5' '0.000000000000000000000000000001' '1.00000000000000011102230246251565404236316680908203125'
+	     '1.00000000000000011102230246251565404236316680908203124' '1.00000000000000011102230246251565404236316680908203126'
+	     '1e-2' '100e-2' '1e-400' '1.5s2' '1.5s' '1.5sin' '1s' '1s2' '-1.5s2' '0.10s2' '16r1F' '2r101' '-16rFF' '36rZZ' '1r5' '0r5' '2r1.1' '2r1e3' '1/2'
+	     '1_000' '1_000_000.5' '1._5' '1.5_' '1.5_0' '1e_5' '1e-_5' '1.5e5_' '1.5e5_0' '_1' '-_1' '1__0' '1_' '-' '' 'abc' '.5' '+5' ' 5' 'NaN' 'Infinity' '-Infinity' 'nan'
+	     '1.5e2x' '3.14159265358979323846264338327950288' '0.30000000000000004' '0.3' '5e-1' '1.0e-5' '12345.6789e-3' '0.0000000000000000000000000000001e31' )
+]
+
+{ #category : 'helpers' }
 VMPrimitiveOverridesTest >> insert: aString into: anotherString at: index [
 
 	^ (anotherString copyFrom: 1 to: index - 1) , aString , (anotherString copyFrom: index to: anotherString size)
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesTest >> numbersToRead [
+	"Strings to read: the grammar's cases, the printStrings of the Floats printed and of Integers, and decimals near the ties of two Floats: the exact middle, cut at 17 to 40 digits, a digit more, or written with an exponent"
+
+	| strings |
+	strings := OrderedCollection withAll: self grammarInputs.
+	self floatsToPrint do: [ :each | strings add: (self pharo: [ each printString ]) ].
+	1 to: 150 do: [ :k |
+		| n |
+		n := (random next * (2 raisedTo: (random next * 70) floor)) floor.
+		strings add: n printString; add: n negated printString ].
+	strings add: SmallInteger maxVal printString; add: SmallInteger minVal printString; add: (SmallInteger maxVal + 1) printString.
+	150 timesRepeat: [
+		| f middle exact first cut |
+		f := (Float fromIEEE64Bit: self randomBits64) abs.
+		(f isFinite and: [ f > 0.0 and: [ f < Float fmax ] ]) ifTrue: [
+			middle := (f asTrueFraction + f successor asTrueFraction) / 2.
+			exact := self exactDecimalOf: middle.
+			strings add: exact.
+			first := exact findFirst: [ :c | c between: $1 and: $9 ].
+			cut := (first + 16 + (random next * 24) floor) min: exact size.
+			strings add: (exact copyFrom: 1 to: cut); add: exact , '1'; add: (exact copyFrom: 1 to: cut) , '1'.
+			(exact includes: $.) ifTrue: [
+				strings add: (exact copyWithout: $.) , 'e-' , (exact size - (exact indexOf: $.)) printString ] ] ].
+	^ strings
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesTest >> outcomesOfReading: aString [
+	"What Pharo's readers of numbers answer for aString, comparable as values (comparable:): for each reader, its answers, among them where it left its stream and what it left in it, or the class of its error"
+
+	^ {
+		  [ :s | | rs | rs := s readStream. { Number readFrom: rs. rs position. rs upToEnd } ].
+		  [ :s | { s asNumber } ].
+		  [ :s | { Number readFrom: s ifFail: [ #failed ] } ].
+		  [ :s | | rs | rs := s readStream. { Number readFrom: rs ifFail: [ #failed ]. rs position } ].
+		  [ :s | | rs | rs := s readStream. { Integer readFrom: rs. rs position. rs upToEnd } ].
+		  [ :s | | rs | rs := s readStream. { Integer readFrom: rs ifFail: [ #failed ]. rs position } ].
+		  [ :s | { Integer readFrom: s. Integer readFrom: s ifFail: [ #failed ]. Integer readFrom: s base: 10 } ].
+		  [ :s | | rs | rs := s readStream. { Integer readFrom: rs base: 16. rs position } ].
+		  [ :s | | rs | rs := s readStream. { (NumberParser on: rs) nextNumber. rs position } ].
+		  [ :s | | rs | rs := s readStream. { (NumberParser on: rs) nextIntegerBase: 10. rs position } ].
+		  [ :s | | rs | rs := s readStream. { (NumberParser on: rs) nextIntegerBase: 10 ifFail: [ #failed ]. rs position } ].
+		  [ :s | | rs | rs := s readStream. { NumberParser parse: rs onError: [ :message :position | { message. position } ]. rs position } ].
+		  [ :s | | rs | rs := s readStream. { Float readFrom: rs. rs position } ].
+		  [ :s | | rs | rs := ('xy' , s , 'z') readStream. rs skip: 2. { Number readFrom: rs. rs position } ].
+		  [ :s | | rs | rs := ReadStream on: s from: 1 to: (s size - 1 max: 0). { Number readFrom: rs. rs position. rs atEnd } ].
+		  [ :s | { NumberParser isNumber: s } ] } collect: [ :reader |
+		  self comparable: (self answerOf: [ reader value: aString ]) ]
 ]
 
 { #category : 'helpers' }
@@ -105,9 +218,23 @@ VMPrimitiveOverridesTest >> pharo: aBlock [
 ]
 
 { #category : 'helpers' }
+VMPrimitiveOverridesTest >> randomBits64 [
+	"A random 64-bit pattern"
+
+	^ ((random next * (2 raisedTo: 32)) floor bitShift: 32) + (random next * (2 raisedTo: 32)) floor
+]
+
+{ #category : 'helpers' }
 VMPrimitiveOverridesTest >> randomBytes: n [
 
 	^ (ByteArray new: n) collect: [ :each | (random next * 256) floor ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesTest >> readOnly: anObject [
+
+	anObject beReadOnlyObject.
+	^ anObject
 ]
 
 { #category : 'helpers' }
@@ -196,6 +323,49 @@ JD') isNil.
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesTest >> testFloatPrinting [
+
+	VMPrimitiveOverrides hasFloatPrinting ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.3 or later' ].
+	self floatsToPrint do: [ :f |
+		| label |
+		label := (self pharo: [ f printString ]) , ' (' , f asIEEE64BitWord printString , ')'.
+		self assert: [ f printString ] isPharos: label.
+		self assert: [ String streamContents: [ :stream | f printOn: stream ] ] isPharos: label.
+		self assert: [ String streamContents: [ :stream | (f printOn: stream base: 10) == f ] ] isPharos: label.
+		self assert: [ f displayString ] isPharos: label.
+		self assert: [ f storeString ] isPharos: label.
+		self assert: [ f printString: 10 ] isPharos: label.
+		self assert: [ f printStringBase: 16 ] isPharos: label.
+		self assert: [ f printPaddedWith: $  to: 30 ] isPharos: label.
+		self assert: [ { f. f } printString ] isPharos: label.
+		self assert: [ FloatPrintPolicy value: InexactFloatPrintPolicy new during: [ f printString ] ] isPharos: label.
+		(f isFinite and: [ f ~= 0.0 ]) ifTrue: [
+			self assert: [ String streamContents: [ :stream | (f abs absPrintExactlyOn: stream base: 10) == f abs ] ] isPharos: label.
+			self assert: [ String streamContents: [ :stream | f abs absPrintExactlyOn: stream base: 2 ] ] isPharos: label ] ].
+	self assert: 24.3305206298828125 printString equals: '24.330520629882813'.
+	self assert: Float negativeZero printString equals: '-0.0'.
+	self assert: 1.0e-4 printString equals: '0.0001'.
+	self assert: 1.0e6 printString equals: '1.0e6'.
+	self assert: 1.5 printString class equals: ByteString
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesTest >> testFloatPrintingUsesThePlugin [
+
+	VMPrimitiveOverrides hasFloatPrinting ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.3 or later' ].
+	self assert: (1.5 primPrintMode: 1) equals: '1.5'.
+	self assert: (-1.5 primPrintMode: 1) equals: '-1.5'.
+	self assert: (Float negativeZero primPrintMode: 1) equals: '-0.0'.
+	self assert: (1.0e100 primPrintMode: 0) equals: '1.0e100'.
+	self assert: (0.0 primPrintMode: 0) isNil.
+	self assert: (-1.5 primPrintMode: 0) isNil.
+	self assert: (Float infinity primPrintMode: 1) isNil.
+	self assert: (Float nan primPrintMode: 1) isNil.
+	self assert: (1.5 primPrintMode: 2) isNil.
+	self assert: (1.5 primPrintMode: nil) isNil
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesTest >> testIsPureTranslation [
 
 	self assert: MatrixTransform2x3 identity isPureTranslation.
@@ -219,11 +389,66 @@ VMPrimitiveOverridesTest >> testMD5 [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesTest >> testNumberReading [
+
+	VMPrimitiveOverrides hasNumberParsing ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.3 or later' ].
+	self numbersToRead do: [ :string |
+		| fast pharo |
+		fast := self outcomesOfReading: string.
+		pharo := self pharo: [ self outcomesOfReading: string ].
+		fast with: pharo do: [ :a :b |
+			self assert: a = b description: [ string printString , ' read as ' , a printString , ', by Pharo''s code as ' , b printString ] ] ].
+	"the setting maxExponent"
+	#( '1.5e3' '1.5e4' '1e3' '1e4' '0e9' '-2.5d-3' '2.5q-4' ) do: [ :string |
+		| maximum |
+		maximum := NumberParser maxExponent.
+		[ NumberParser maxExponent: 3.
+		self
+			assert: (self outcomesOfReading: string)
+			equals: (self pharo: [ self outcomesOfReading: string ]) ] ensure: [ NumberParser maxExponent: maximum ] ].
+	"the literals of the compiler"
+	#( '#(1.5e3 2r101 -7 1.0e-5 3s2 16rFF 1e2 0.1 -0.0 123456789012345678901234567890 1.0e-310 2.5e-3)' '1_000' '3 + 4.5e1' '1e' '2r' ) do: [ :source |
+		self
+			assert: (self comparable: (self answerOf: [ Smalltalk compiler evaluate: source ]))
+			equals: (self pharo: [ self comparable: (self answerOf: [ Smalltalk compiler evaluate: source ]) ]) ].
+	self assert: (Smalltalk compiler evaluate: '-0.0') asIEEE64BitWord equals: Float negativeZero asIEEE64BitWord
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesTest >> testNumberReadingUsesThePlugin [
+
+	| stream |
+	VMPrimitiveOverrides hasNumberParsing ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.3 or later' ].
+	stream := 'x1.5e2y' readStream.
+	stream next.
+	self assert: (stream primNextNumberMode: 0 maxExponent: 10000) equals: 150.0.
+	self assert: stream position equals: 6.
+	stream := '-42.' readStream.
+	self assert: (stream primNextNumberMode: 0 maxExponent: 10000) equals: -42.
+	self assert: stream position equals: 3.
+	stream := '12.5' readStream.
+	self assert: (stream primNextNumberMode: 1 maxExponent: 0) equals: 12.
+	self assert: stream position equals: 2.
+	#( '1.5s2' '16rFF' '1_0' '1e-2' '4.9e-324' '1.0e400' 'abc' '' '1152921504606846976' ) do: [ :each |
+		stream := each readStream.
+		self assert: (stream primNextNumberMode: 0 maxExponent: 10000) isNil.
+		self assert: stream position equals: 0 ].
+	stream := '1.0e6' readStream.
+	self assert: (stream primNextNumberMode: 0 maxExponent: 5) isNil.
+	self assert: ('1' readStream primNextNumberMode: 2 maxExponent: 0) isNil.
+	self assert: ('1' readStream primNextNumberMode: 0 maxExponent: nil) isNil.
+	self assert: ((ReadStream on: '1.5' asWideString) primNextNumberMode: 0 maxExponent: 0) isNil.
+	self assert: ((ReadStream on: #( 1 2 )) primNextNumberMode: 0 maxExponent: 0) isNil
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesTest >> testOverridesArePresent [
 
 	#( #( SequenceableCollection sort ) #( SequenceableCollection sorted ) #( OrderedCollection sort ) #( SortedCollection reSort )
 	   #( ZnBase64Encoder encode: ) #( ZnBase64Encoder decode: ) #( MD5 initialize ) #( SmallInteger printStringBase:nDigits: ) #( SmallInteger printStringBase: )
-	   #( SmallInteger printOn:base:length:padded: )
+	   #( SmallInteger printOn:base:length:padded: ) #( Float printOn:base: ) #( Float absPrintExactlyOn:base: ) #( Number printStringBase: )
+	   #( NumberParser nextNumber ) #( NumberParser nextIntegerBase: ) #( NumberParser nextIntegerBase:ifFail: )
+	   #( 'Number class' readFrom: ) #( 'Number class' readFrom:ifFail: ) #( 'Integer class' readFrom:base: ) #( 'Integer class' readFrom:ifFail: )
 	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
 	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
 	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: ) ) do: [ :each |
@@ -244,7 +469,44 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasTimSort isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasSimdUTF isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasPrinting isKindOf: Boolean).
+	self assert: (VMPrimitiveOverrides hasFloatPrinting isKindOf: Boolean).
+	self assert: (VMPrimitiveOverrides hasNumberParsing isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF ] ])
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesTest >> testPrimitiveErrorCodes [
+	"The codes of the failures of primitive_printfloat and primitive_parsenumber (pharo-vm, docs/UtilsPlugin.md, Primitive contract), through methods compiled for any receiver"
+
+	| print print0 read stream codeOf |
+	VMPrimitiveOverrides hasFloatPrinting ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.3 or later' ].
+	print := Object compiler compile: 'code: mode <primitive: ''primitive_printfloat'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	print0 := Object compiler compile: 'code <primitive: ''primitive_printfloat'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	read := Object compiler compile: 'code: mode max: e <primitive: ''primitive_parsenumber'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	codeOf := [ :method :receiver :arguments | method valueWithReceiver: receiver arguments: arguments ].
+	self assert: (codeOf value: print value: 1.5 value: #( 1 )) equals: '1.5'.
+	self assert: (codeOf value: print0 value: 1.5 value: #(  )) equals: #( #failed #'bad number of arguments' ).
+	{ 3. nil. 1 / 2. '1.5' } do: [ :each |
+		self assert: (codeOf value: print value: each value: #( 1 )) equals: #( #failed #'bad receiver' ) ].
+	{ 2. -1. nil. 1.0 } do: [ :each |
+		self assert: (codeOf value: print value: 1.5 value: { each }) equals: #( #failed #'bad argument' ) ].
+	{ Float nan. Float infinity. Float negativeInfinity } do: [ :each |
+		self assert: (codeOf value: print value: each value: #( 1 )) equals: #( #failed #'bad argument' ) ].
+	{ 0.0. Float negativeZero. -1.5 } do: [ :each |
+		self assert: (codeOf value: print value: each value: #( 0 )) equals: #( #failed #'bad argument' ) ].
+	stream := '12.5x' readStream.
+	self assert: (codeOf value: read value: stream value: #( 0 10000 )) equals: 12.5.
+	self assert: stream position equals: 4.
+	self assert: (codeOf value: read value: stream value: #( 0 10000 )) equals: #( #failed #'inappropriate operation' ).
+	self assert: stream position equals: 4.
+	{ 3. nil. ReadStream on: #( 1 2 ). ReadStream on: '12' asWideString. ReadStream on: #'12'. self readOnly: '12' readStream.
+	  '12' readStream instVarAt: 2 put: 3; yourself. '12' readStream instVarAt: 3 put: 5; yourself. '12' readStream instVarAt: 2 put: -1; yourself.
+	  '12' readStream instVarAt: 2 put: nil; yourself } do: [ :each |
+		self assert: (codeOf value: read value: each value: #( 0 10000 )) equals: #( #failed #'bad receiver' ) ].
+	{ #( 2 10000 ). #( nil 10000 ). #( 0 nil ). #( 1 1.5 ) } do: [ :each |
+		stream := '12' readStream.
+		self assert: (codeOf value: read value: stream value: each) equals: #( #failed #'bad argument' ).
+		self assert: stream position equals: 0 ]
 ]
 
 { #category : 'tests' }
