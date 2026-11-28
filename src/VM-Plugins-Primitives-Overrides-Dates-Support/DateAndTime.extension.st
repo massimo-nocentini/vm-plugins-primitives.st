@@ -2,9 +2,9 @@ Extension { #name : 'DateAndTime' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Dates-Support' }
 DateAndTime class >> vmPrimitiveInstancesRespondToAsDateAndTime [
-	"true for exactly me: DateAndTime>>#asDateAndTime; nil for my subclasses, which may answer otherwise (Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime)"
+	"nil, at once, for my subclasses, which may answer otherwise (Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime): the subtractions of dates answer for a DateAndTime before they send this (VMPrimitiveDateOverrides class>>#respondsToAsDateAndTime:)"
 
-	^ self == DateAndTime ifTrue: [ true ]
+	^ nil
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Dates-Support' }

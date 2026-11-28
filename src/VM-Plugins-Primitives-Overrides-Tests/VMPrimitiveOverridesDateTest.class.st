@@ -187,7 +187,7 @@ VMPrimitiveOverridesDateTest >> operandsOfSubtraction [
 		  (VMPrimitiveOverridesDuration seconds: 3607 nanoSeconds: 11).
 		  (VMPrimitiveOverridesTimestamp on: dateAndTime).
 		  (VMPrimitiveOverridesDate starting: dateAndTime).
-		  (VMPrimitiveOverridesDateAndTime basicNew setJdn: 2460000 seconds: 100 nano: 0 offset: 1 hours; yourself) }
+		  (VMPrimitiveOverridesDateAndTime basicNew setJdn: 2460000 seconds: 100 nano: 0 offset: 1 hours; yourself) } , self operandsOfAnonymousSubclasses
 ]
 
 { #category : 'helpers' }
@@ -345,9 +345,20 @@ VMPrimitiveOverridesDateTest >> testOverridesArePresent [
 	#( #+ #dayMonthYearDo: ) do: [ :selector |
 		self assert: (DateAndTime >> selector) package name equals: 'VM-Plugins-Primitives-Overrides-Dates' ].
 	"the methods that the fast paths compute in place are Pharo's"
+	"the messages of Pharo's respondsTo:, which the shortcut answers for the classes of Pharo: they look up the selector, nothing else"
+	{
+		(Object >> #respondsTo:) -> #( #class #canUnderstand: ).
+		(Behavior >> #canUnderstand:) -> #( #classAndMethodFor:do:ifAbsent: ).
+		(Behavior >> #classAndMethodFor:do:ifAbsent:) -> #( #withAllSuperclassesDo: #compiledMethodAt:ifPresent: #value:value: #value ).
+		(Behavior >> #withAllSuperclassesDo:) -> #( #value: #superclass #== #withAllSuperclassesDo: ).
+		(Behavior >> #compiledMethodAt:ifPresent:) -> #( #methodDict #at:ifPresent: ).
+		(Behavior >> #superclass) -> #().
+		"its lazy initialization sends new to MethodDictionary"
+		(Behavior >> #methodDict) -> #( #== #new ) } do: [ :each |
+		self assert: (each value includesAll: each key messages) description: each key printString , ' sends other messages' ].
 	self classesOfTheShortcut do: [ :class |
 		self assert: (class lookupSelector: #respondsTo:) methodClass equals: Object.
-		#( #canUnderstand: #classAndMethodFor:do:ifAbsent: #withAllSuperclassesDo: #compiledMethodAt:ifPresent: ) do: [ :selector |
+		#( #canUnderstand: #classAndMethodFor:do:ifAbsent: #withAllSuperclassesDo: #compiledMethodAt:ifPresent: #superclass #methodDict ) do: [ :selector |
 			self assert: (class class lookupSelector: selector) methodClass equals: Behavior ] ].
 	{ Date. Month. Week. Year. Schedule. Timespan } do: [ :class |
 		self assert: (class lookupSelector: #asDateAndTime) methodClass equals: Timespan ].
@@ -358,7 +369,7 @@ VMPrimitiveOverridesDateTest >> testOverridesArePresent [
 
 { #category : 'tests' }
 VMPrimitiveOverridesDateTest >> testRespondsToAsDateAndTime [
-	"The class of an operand answers to Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime what the operand answers to respondsTo: #asDateAndTime, or nil when it leaves the question to respondsTo:: every class but those of the shortcut, among them their subclasses"
+	"VMPrimitiveDateOverrides class>>#respondsToAsDateAndTime: (a Date and a DateAndTime, then what the class of the operand answers to Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime) answers what the operand answers to respondsTo: #asDateAndTime for the classes of the shortcut, and nil for every other class, their subclasses among them, which leave the question to respondsTo:"
 
 	| shortcut implementors |
 	shortcut := self classesOfTheShortcut.
@@ -366,20 +377,16 @@ VMPrimitiveOverridesDateTest >> testRespondsToAsDateAndTime [
 		| class answer |
 		class := operand class.
 		answer := VMPrimitiveDateOverrides respondsToAsDateAndTime: operand.
-		self assert: answer equals: class vmPrimitiveInstancesRespondToAsDateAndTime.
+		((class == Date or: [ class == DateAndTime ]) or: [ answer isNil ]) ifFalse: [
+			self assert: answer equals: class vmPrimitiveInstancesRespondToAsDateAndTime ].
 		(shortcut includes: class)
 			ifTrue: [ self assert: answer equals: (operand respondsTo: #asDateAndTime) ]
 			ifFalse: [ self assert: answer isNil ] ].
 	"every class of the shortcut is among the operands"
 	self assert: (shortcut allSatisfy: [ :class | self operandsOfSubtraction anySatisfy: [ :operand | operand class == class ] ]).
-	"a subclass of each, and a few other classes, leave the question to respondsTo:"
-	shortcut do: [ :class |
-		| subclass |
-		subclass := [ class newAnonymousSubclass ] on: Error do: [ nil ].
-		subclass ifNotNil: [ self assert: subclass vmPrimitiveInstancesRespondToAsDateAndTime isNil ] ].
-	{ Object. Magnitude. Number. Integer. Float. LargeInteger. String. Symbol. Character. UndefinedObject. Object class. Date class. VMPrimitiveOverridesDateProxy } do: [ :class |
+	{ Object. Magnitude. Number. Integer. Float. LargeInteger. String. Symbol. Character. UndefinedObject. Object class. Date class. Date. DateAndTime. VMPrimitiveOverridesDateProxy. VMPrimitiveOverridesTimestamp } do: [ :class |
 		self assert: class vmPrimitiveInstancesRespondToAsDateAndTime isNil ].
-	self assert: (Behavior >> #vmPrimitiveInstancesRespondToAsDateAndTime) isQuick.
+	{ Behavior. Date class. DateAndTime class } do: [ :class | self assert: (class >> #vmPrimitiveInstancesRespondToAsDateAndTime) isQuick ].
 	"the methods of the shortcut are those of the metaclasses of its classes, String's for its four, and Behavior's, the default"
 	implementors := (#vmPrimitiveInstancesRespondToAsDateAndTime implementors collect: [ :each | each methodClass ]) asSet.
 	self
@@ -451,7 +458,7 @@ VMPrimitiveOverridesDateTest >> testFastPathsRun [
 
 { #category : 'tests' }
 VMPrimitiveOverridesDateTest >> testHelpersOutOfTheRange [
-	"The helpers leave to Pharo's code the days out of the range (addDays:), the counts that are not Integers or that are too large (addDays:), the offsets that are not Durations or whose seconds are not SmallIntegers, and the operands of the subtraction of other classes"
+	"The helpers leave to Pharo's code the days out of the range (addDays:), the counts that are not Integers or that are too large (addDays:), the offsets that are not Durations or whose seconds are not SmallIntegers, and the operands of the subtraction of other classes (subclasses are tested by testRespondsToAsDateAndTimeOfSubclasses)"
 
 	| inRange noSeconds |
 	inRange := Date year: 2020 month: 6 day: 15.
@@ -471,7 +478,7 @@ VMPrimitiveOverridesDateTest >> testHelpersOutOfTheRange [
 		self assert: (noSeconds julianDayAfterMonthsOrNil: 1) isNil.
 		self assert: (noSeconds midnightAfterMonthsOrNil: 1) isNil.
 		self assert: (noSeconds midnightAfterMonthsOrNil: 1 translatedTo: 1 hours) isNil ].
-	{ nil. 'abc' asText. Object new. VMPrimitiveOverridesDateProxy on: inRange. VMPrimitiveOverridesDate starting: inRange start. VMPrimitiveOverridesDateAndTime basicNew. VMPrimitiveOverridesDuration seconds: 1 nanoSeconds: 0 } do: [ :operand |
+	{ nil. 'abc' asText. Object new. VMPrimitiveOverridesDateProxy on: inRange. VMPrimitiveOverridesTimestamp on: inRange start } do: [ :operand |
 		self assert: (VMPrimitiveDateOverrides respondsToAsDateAndTime: operand) isNil ]
 ]
 
@@ -648,4 +655,71 @@ VMPrimitiveOverridesDateTest >> testResumedErrors [
 		date := Date basicNew start: (self rawDateAndTime: { 2451545. 0. 0. offset }); duration: (Duration days: 1); yourself.
 		{ [ date addMonths: 1 ]. [ date addMonths: 13 ]. [ date addMonths: -25 ]. [ date addDays: 1 ]. [ date start + 1 hours ]. [ date start - 1 hours ]. [ date - (Date year: 2000 month: 1 day: 1) ]. [ date start month ]. [ date start year ]. [ date monthIndex ]. [ date dayOfMonth ] } do: [ :block |
 			self assert: (run value: block) equals: (self pharo: [ run value: block ]) ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesDateTest >> anonymousSubclassOf: aClass instanceSide: instanceSources classSide: classSources [
+	"A subclass of aClass that is not in the system, with these methods, compiled and put in its dictionaries without notifications"
+
+	| class |
+	class := aClass newAnonymousSubclass.
+	instanceSources do: [ :source |
+		| method |
+		method := class compiler source: source; compile.
+		class addSelectorSilently: method selector withMethod: method ].
+	classSources do: [ :source |
+		| method |
+		method := class class compiler source: source; compile.
+		class class addSelectorSilently: method selector withMethod: method ].
+	^ class
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesDateTest >> operandsOfAnonymousSubclasses [
+	"Instances of subclasses of DateAndTime, Date and Duration: without methods, with a method respondsTo: or canUnderstand: that answers false, with a method on the class side, two levels deep"
+
+	| dateAndTime plain middle |
+	dateAndTime := [ :class | class basicNew setJdn: 2460000 seconds: 100 nano: 0 offset: 1 hours; yourself ].
+	plain := self anonymousSubclassOf: DateAndTime instanceSide: #() classSide: #().
+	middle := self anonymousSubclassOf: Date instanceSide: #( 'respondsTo: aSymbol
+	^ false' ) classSide: #().
+	^ {
+		  (dateAndTime value: plain).
+		  (dateAndTime value: (self anonymousSubclassOf: plain instanceSide: #() classSide: #())).
+		  (dateAndTime value: (self anonymousSubclassOf: DateAndTime instanceSide: #( 'respondsTo: aSymbol
+	^ false' ) classSide: #())).
+		  (dateAndTime value: (self anonymousSubclassOf: DateAndTime instanceSide: #() classSide: #( 'canUnderstand: aSymbol
+	^ false' ))).
+		  (dateAndTime value: (self anonymousSubclassOf: DateAndTime instanceSide: #() classSide: #( 'new
+	^ super new' ))).
+		  (dateAndTime value: (self anonymousSubclassOf: DateAndTime instanceSide: #() classSide: #( 'compiledMethodAt: aSymbol ifPresent: aBlock
+	^ nil' ))).
+		  ((self anonymousSubclassOf: Date instanceSide: #( 'asDateAndTime
+	^ start + 1 hours' ) classSide: #()) basicNew start: (dateAndTime value: DateAndTime); duration: (Duration days: 1); yourself).
+		  ((self anonymousSubclassOf: middle instanceSide: #() classSide: #()) basicNew start: (dateAndTime value: DateAndTime); duration: (Duration days: 1); yourself).
+		  ((self anonymousSubclassOf: Duration instanceSide: #() classSide: #()) basicNew seconds: 3600 nanoSeconds: 5).
+		  ((self anonymousSubclassOf: Duration instanceSide: #( 'asDateAndTime
+	^ DateAndTime year: 2000 month: 1 day: 1' ) classSide: #()) basicNew seconds: 3600 nanoSeconds: 5) }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesDateTest >> testRespondsToAsDateAndTimeOfSubclasses [
+	"A subclass of a class of the shortcut answers nil, whatever it defines: its instances are asked respondsTo:, which a subclass may change"
+
+	| headers |
+	headers := #( 'respondsTo: aSymbol' 'asDateAndTime' ).
+	self classesOfTheShortcut do: [ :class |
+		| subclass |
+		subclass := [ class newAnonymousSubclass ] on: Error do: [ nil ].
+		subclass ifNotNil: [
+			self assert: subclass vmPrimitiveInstancesRespondToAsDateAndTime isNil.
+			self assert: (self anonymousSubclassOf: subclass instanceSide: #() classSide: #()) vmPrimitiveInstancesRespondToAsDateAndTime isNil ] ].
+	{ DateAndTime. Date. Duration. Month. Time } do: [ :class |
+		headers do: [ :header |
+			self assert: (self anonymousSubclassOf: class instanceSide: { header , '
+	^ nil' } classSide: #()) vmPrimitiveInstancesRespondToAsDateAndTime isNil ].
+		self assert: (self anonymousSubclassOf: class instanceSide: #() classSide: #( 'canUnderstand: aSymbol
+	^ false' )) vmPrimitiveInstancesRespondToAsDateAndTime isNil ].
+	{ VMPrimitiveOverridesDate. VMPrimitiveOverridesDateAndTime. VMPrimitiveOverridesDuration } do: [ :class |
+		self assert: class vmPrimitiveInstancesRespondToAsDateAndTime isNil ]
 ]
