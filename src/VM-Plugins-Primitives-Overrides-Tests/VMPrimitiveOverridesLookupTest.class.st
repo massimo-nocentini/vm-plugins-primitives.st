@@ -512,6 +512,8 @@ VMPrimitiveOverridesLookupTest >> testCanUnderstandOtherSuperclasses [
 	"A superclass slot that holds an object that is not a behavior, of 3 slots or of 2: Pharo's code sends it messages it does not understand, and so does the override. The primitive answers 1 for an object of 3 slots (the lookup of the checks from its class, Array, does not reach them) and nil for one of fewer (not shaped as a behavior)"
 
 	| behavior |
+	"(a Symbol in no dictionary may have no identity hash yet: the primitive would answer nil)"
+	#lkNoSuchSelector basicIdentityHash.
 	behavior := Behavior new.
 	{ Array with: nil with: nil with: nil. Array with: nil with: Object methodDict with: nil. 3 @ 4. Object new } with: #( 1 1 nil nil ) do: [ :superclass :answer |
 		behavior instVarAt: 1 put: superclass.
@@ -963,6 +965,7 @@ VMPrimitiveOverridesLookupTest >> testDeepChains [
 	"Chains of anonymous subclasses of Object: the lookups of the checks from their metaclasses are as long as the chain and 6 more; the primitive keeps up to 64 levels, and answers 1 beyond (a failed lookup it keeps too: the selectors are not found in the first 64 levels), until the chain is shorter"
 
 	| deep answers level58 level60 |
+	#lkNoSuchSelector basicIdentityHash.
 	deep := Object.
 	answers := Dictionary new.
 	1 to: 70 do: [ :depth |
