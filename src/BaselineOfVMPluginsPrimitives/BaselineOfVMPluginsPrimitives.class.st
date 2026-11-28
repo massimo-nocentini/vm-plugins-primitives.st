@@ -67,7 +67,18 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 		spec
 			package: 'VM-Plugins-Primitives-Overrides-Pharo13'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo13' ) ]
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo13' ) ].
+	"The subtractions of Timespan and DateAndTime and Date>>#addDays: are one code in Pharo 12 and 13, another in 14 and later"
+	spec for: #( #'pharo12.x' #'pharo13.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-Pharo12to13'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo12to13' ) ].
+	spec for: #( #'pharo14.x' #'pharo15.x' #'pharo16.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-Pharo14'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo14' ) ]
 ]
 
 { #category : 'doits' }

@@ -258,6 +258,20 @@ VMPrimitiveOverrides class >> readNumber: aStringOrStream mode: mode [
 	^ nil
 ]
 
+{ #category : 'chronology' }
+VMPrimitiveOverrides class >> respondsToAsDateAndTime: anObject [
+	"What anObject respondsTo: #asDateAndTime answers (Object>>#respondsTo:, Behavior>>#canUnderstand:), when anObject is a Date or a DateAndTime (true: Timespan>>#asDateAndTime, DateAndTime>>#asDateAndTime) or a Duration (whether a class of its chain has a method #asDateAndTime: Pharo's have not, an extension may add one); nil for anything else, of which Timespan>>#- and DateAndTime>>#- ask respondsTo: as Pharo's code does: numbers, nil, proxies, the subclasses of these three classes and every other class"
+
+	| class |
+	class := anObject class.
+	(class == Date or: [ class == DateAndTime ]) ifTrue: [ ^ true ].
+	class == Duration ifFalse: [ ^ nil ].
+	[ class == nil ] whileFalse: [
+		(class methodDict includesKey: #asDateAndTime) ifTrue: [ ^ true ].
+		class := class superclass ].
+	^ false
+]
+
 { #category : 'sorting' }
 VMPrimitiveOverrides class >> sort: anArray from: start to: stop [
 	"Whether the elements start to stop of anArray (exactly an Array) are now sorted by <=, stably, by the TimSortPlugin; false when the VM has none, or when the primitive does not take them (other elements, a read-only Array): Pharo's code must sort them then"

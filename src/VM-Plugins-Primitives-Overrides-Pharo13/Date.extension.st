@@ -1,0 +1,19 @@
+Extension { #name : 'Date' }
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Pharo13' }
+Date >> addMonths: monthCount [
+	"((Date year: 2018 month: 9 day: 28) addMonths: 3) printString>>> '28 December 2018'"
+
+	"Override of Pharo's method (System-Time): for a Date and a SmallInteger, DateAndTime>>#midnightAfterMonthsOrNil:offset: makes the start of the answer, at the receiver's offset, as Date class>>#year:month:day: and Timespan>>#translateTo: make it, from one DateAndTime>>#dayMonthYearDo: of the receiver, where Pharo's code takes four and makes two Dates in between; else Pharo's code below, unchanged, runs"
+
+	|year month maxDaysInMonth day |
+	VMPrimitiveOverrides hidden ifFalse: [
+		(self class == Date and: [ start class == DateAndTime ]) ifTrue: [
+			(start midnightAfterMonthsOrNil: monthCount offset: start offset) ifNotNil: [ :midnight |
+				^ Date starting: midnight duration: (Duration days: 1) ] ] ].
+	year := self year + (monthCount + self monthIndex - 1 // 12).
+	month := self monthIndex + monthCount - 1 \\ 12 + 1.
+	maxDaysInMonth := Month daysInMonth: month forYear: year.
+	day := self dayOfMonth min: maxDaysInMonth.
+	^ (Date year: year month: month day: day) translateTo: self offset
+]
