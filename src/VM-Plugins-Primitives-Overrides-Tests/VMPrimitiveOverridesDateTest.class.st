@@ -435,7 +435,8 @@ VMPrimitiveOverridesDateTest >> testSwitch [
 	self deny: VMPrimitiveOverrides hidden.
 	self assert: VMPrimitiveOverrides active equals: true.
 	self assert: (VMPrimitiveOverrides class >> #active) isQuick.
-	"as after a load"
+	"as after a load, from nil"
+	VMPrimitiveOverrides instVarNamed: #active put: nil.
 	VMPrimitiveOverrides initialize.
 	self assert: VMPrimitiveOverrides active equals: true
 ]
