@@ -231,6 +231,13 @@ VMPrimitiveOverridesTest >> randomBytes: n [
 ]
 
 { #category : 'helpers' }
+VMPrimitiveOverridesTest >> readOnly: anObject [
+
+	anObject beReadOnlyObject.
+	^ anObject
+]
+
+{ #category : 'helpers' }
 VMPrimitiveOverridesTest >> sameElements: anObject as: anotherObject [
 	"anObject = anotherObject, and the same class; for collections, the same elements, identical (a stable sort keeps 1 before 1.0)"
 
@@ -465,6 +472,41 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasFloatPrinting isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasNumberParsing isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF ] ])
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesTest >> testPrimitiveErrorCodes [
+	"The codes of the failures of primitive_printfloat and primitive_parsenumber (pharo-vm, docs/UtilsPlugin.md, Primitive contract), through methods compiled for any receiver"
+
+	| print print0 read stream codeOf |
+	VMPrimitiveOverrides hasFloatPrinting ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.3 or later' ].
+	print := Object compiler compile: 'code: mode <primitive: ''primitive_printfloat'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	print0 := Object compiler compile: 'code <primitive: ''primitive_printfloat'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	read := Object compiler compile: 'code: mode max: e <primitive: ''primitive_parsenumber'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	codeOf := [ :method :receiver :arguments | method valueWithReceiver: receiver arguments: arguments ].
+	self assert: (codeOf value: print value: 1.5 value: #( 1 )) equals: '1.5'.
+	self assert: (codeOf value: print0 value: 1.5 value: #(  )) equals: #( #failed #'bad number of arguments' ).
+	{ 3. nil. 1 / 2. '1.5' } do: [ :each |
+		self assert: (codeOf value: print value: each value: #( 1 )) equals: #( #failed #'bad receiver' ) ].
+	{ 2. -1. nil. 1.0 } do: [ :each |
+		self assert: (codeOf value: print value: 1.5 value: { each }) equals: #( #failed #'bad argument' ) ].
+	{ Float nan. Float infinity. Float negativeInfinity } do: [ :each |
+		self assert: (codeOf value: print value: each value: #( 1 )) equals: #( #failed #'bad argument' ) ].
+	{ 0.0. Float negativeZero. -1.5 } do: [ :each |
+		self assert: (codeOf value: print value: each value: #( 0 )) equals: #( #failed #'bad argument' ) ].
+	stream := '12.5x' readStream.
+	self assert: (codeOf value: read value: stream value: #( 0 10000 )) equals: 12.5.
+	self assert: stream position equals: 4.
+	self assert: (codeOf value: read value: stream value: #( 0 10000 )) equals: #( #failed #'inappropriate operation' ).
+	self assert: stream position equals: 4.
+	{ 3. nil. ReadStream on: #( 1 2 ). ReadStream on: '12' asWideString. ReadStream on: #'12'. self readOnly: '12' readStream.
+	  '12' readStream instVarAt: 2 put: 3; yourself. '12' readStream instVarAt: 3 put: 5; yourself. '12' readStream instVarAt: 2 put: -1; yourself.
+	  '12' readStream instVarAt: 2 put: nil; yourself } do: [ :each |
+		self assert: (codeOf value: read value: each value: #( 0 10000 )) equals: #( #failed #'bad receiver' ) ].
+	{ #( 2 10000 ). #( nil 10000 ). #( 0 nil ). #( 1 1.5 ) } do: [ :each |
+		stream := '12' readStream.
+		self assert: (codeOf value: read value: stream value: each) equals: #( #failed #'bad argument' ).
+		self assert: stream position equals: 0 ]
 ]
 
 { #category : 'tests' }
