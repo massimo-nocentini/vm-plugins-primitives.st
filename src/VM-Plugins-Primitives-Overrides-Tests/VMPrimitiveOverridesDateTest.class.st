@@ -345,10 +345,12 @@ VMPrimitiveOverridesDateTest >> testOverridesArePresent [
 	#( #+ #dayMonthYearDo: ) do: [ :selector |
 		self assert: (DateAndTime >> selector) package name equals: 'VM-Plugins-Primitives-Overrides-Dates' ].
 	"the methods that the fast paths compute in place are Pharo's"
-	"the messages of Pharo's respondsTo:, which the shortcut answers for the classes of Pharo: they look up the selector, nothing else"
+	"the messages of Pharo's respondsTo:, which the shortcut answers for the classes of Pharo: they look up the selector, nothing else. Behavior>>#canUnderstand: may be the override of the package VM-Plugins-Primitives-Overrides, which answers what Pharo's code answers (VMPrimitiveOverridesLookupTest) and then runs that code"
 	{
 		(Object >> #respondsTo:) -> #( #class #canUnderstand: ).
-		(Behavior >> #canUnderstand:) -> #( #classAndMethodFor:do:ifAbsent: ).
+		(Behavior >> #canUnderstand:) -> ((Behavior >> #canUnderstand:) package name = 'VM-Plugins-Primitives-Overrides'
+			 ifTrue: [ #( #classAndMethodFor:do:ifAbsent: #lookupChecksFor: #primCanUnderstand:in:checks: #class #== #lookupAnswer:for:checks: ) ]
+			 ifFalse: [ #( #classAndMethodFor:do:ifAbsent: ) ]).
 		(Behavior >> #classAndMethodFor:do:ifAbsent:) -> #( #withAllSuperclassesDo: #compiledMethodAt:ifPresent: #value:value: #value ).
 		(Behavior >> #withAllSuperclassesDo:) -> #( #value: #superclass #== #withAllSuperclassesDo: ).
 		(Behavior >> #compiledMethodAt:ifPresent:) -> #( #methodDict #at:ifPresent: ).
