@@ -142,8 +142,8 @@ Metacello new
 | `sourceCode` of 35,649 methods (one class in 4), best of 3 | 642 → 294 | 2751 → 795 |
 | `SHA256 hashMessage:` of 20,000 bytes | 17.0 → 0.106 | 90 → 0.17 |
 | `SHA256 hashMessage:` of 1,000,000 bytes | 845 → 5.3 | 4463 → 8 |
-| `SHA256 new hashStream:` of a `ZnBufferedReadStream` of 20,000 bytes (block by block) | 17.0 → 0.47 | 89 → 1.4 |
-| 1,000 HMAC-SHA256 of 32 bytes, one key | 224 → 14 | 1182 → 43 |
+| `SHA256 new hashStream:` of a `ZnBufferedReadStream` of 20,000 bytes (block by block) | 17.0 → 0.32 | 89 → 1.1 |
+| 1,000 HMAC-SHA256 of 32 bytes, one key | 224 → 12.5 | 1182 → 41 |
 
 - **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
