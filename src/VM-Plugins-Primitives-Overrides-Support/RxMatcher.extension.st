@@ -9,11 +9,11 @@ RxMatcher >> markersAreEmpty [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 RxMatcher >> putMarkers: positions [
-	"Give back to the markers, which are empty, the positions that takeMarkers answered (nil: none)"
+	"Give back to the markers, which are empty, the positions that takeMarkers answered (nil: none): each OrderedCollection that takeMarkers took replaces the empty one at its index, as restoreState: replaces all of them"
 
 	positions ifNil: [ ^ self ].
 	1 to: positions size do: [ :index |
-		(positions at: index) ifNotNil: [ :each | (markerPositions at: index) addAllFirst: each ] ]
+		(positions at: index) ifNotNil: [ :each | markerPositions at: index put: each ] ]
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
@@ -25,7 +25,7 @@ RxMatcher >> restorePosition: anInteger [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 RxMatcher >> takeMarkers [
-	"Empty the markers and answer their positions, for putMarkers:: an Array with, for each marker, nil or its positions in their order; nil when every marker was empty.
+	"Empty the markers and answer their positions, for putMarkers:: an Array with, for each marker, nil when it was empty, else the OrderedCollection of its positions, which a new empty OrderedCollection replaces (moved, not copied: the time does not grow with the number of positions, which a greedy loop of a group makes grow with the length of the match); nil when every marker was empty.
 	The overrides of RxmBranch>>#matchAgainst: and RxmLookahaed>>#matchAgainst: send it instead of restoring a copy of the markers (currentState) of when they were entered, because every link is entered with all the markers empty: tryMatch starts with empty markers, a marker adds its position only after the rest of the match succeeded, on the way back, a branch and a lookahead take the positions back before they match on, and a link that fails leaves the markers as it found them"
 
 	| positions |
@@ -34,7 +34,8 @@ RxMatcher >> takeMarkers [
 		each := markerPositions at: index.
 		each isEmpty ifFalse: [
 			positions ifNil: [ positions := Array new: markerPositions size ].
-			positions at: index put: (each removeFirst: each size) ] ].
+			positions at: index put: each.
+			markerPositions at: index put: OrderedCollection new ] ].
 	^ positions
 ]
 

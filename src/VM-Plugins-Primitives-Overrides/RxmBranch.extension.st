@@ -26,6 +26,7 @@ RxmBranch >> matchAgainst: aMatcher [
 				putMarkers: positions;
 				restorePosition: firstMatchPos ].
 		^ true ].
+
 	original := aMatcher currentState.
 	(next matchAgainst: aMatcher)
 		ifFalse: [^alternative isNotNil and: [alternative matchAgainst: aMatcher]].
