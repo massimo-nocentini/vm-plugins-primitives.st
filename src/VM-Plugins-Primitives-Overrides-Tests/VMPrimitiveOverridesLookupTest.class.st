@@ -239,24 +239,34 @@ VMPrimitiveOverridesLookupTest >> testChangedPharoMethods [
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testChangedPharoMethodsAnnounced [
-	"A change of a method of one of the selectors of the checks is announced (SystemAnnouncer): the checks are verified then, and dropped when the method of MethodDictionary (or Behavior) is no longer the one they name, before any primitive is called; they come back with the method (verifyLookup), also when the image starts"
+	"A change of a method of one of the selectors of the checks is announced (SystemAnnouncer): when its class is one that the lookups of the checks go through (lookupClasses), the checks are verified then, and dropped when the method of MethodDictionary (or Behavior) is no longer the one they name, before any primitive is called; they come back with the method (verifyLookup), also when the image starts. A change in another class verifies nothing (it changes no lookup from Behavior, MethodDictionary or ByteSymbol)"
 
 	| method class canChecks implementorsChecks |
 	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
 	canChecks := VMPrimitiveOverrides lookupChecks.
 	implementorsChecks := VMPrimitiveOverrides implementorsChecks.
-	self assert: (VMPrimitiveOverrides lookupSelectors includesAll: #( #superclass #includesSelector: #scanFor: #basicIdentityHash #>> #basicAt: )).
+	self assert: (VMPrimitiveOverrides lookupSelectors includesAll: #( #superclass #includesSelector: #scanFor: #basicIdentityHash #>> #basicAt: #findElementOrNil: )).
+	self assert: (VMPrimitiveOverrides lookupClasses includesAll: { Behavior. MethodDictionary. HashedCollection. Collection. Object. ProtoObject. ByteSymbol. Symbol. String }).
+	self deny: (VMPrimitiveOverrides lookupClasses includes: OrderedCollection).
 	method := MethodDictionary >> #scanFor:.
 	class := self classWithClassSide: 'scanFor: anObject ^ 0'.
+	self deny: (Object includesSelector: #findElementOrNil:).
 	[
 	MethodDictionary methodDict at: #scanFor: put: method copy.
-	"an anonymous class announces the removal of a method; the primitives are not called on the way"
+	"an anonymous class announces the removal of a method: not one of lookupClasses"
 	class class removeSelector: #scanFor:.
+	self assert: VMPrimitiveOverrides lookupChecks identicalTo: canChecks.
+	self assert: VMPrimitiveOverrides implementorsChecks identicalTo: implementorsChecks.
+	"Object is one (MethodDictionary finds HashedCollection's findElementOrNil: before it); the primitives are not called on the way"
+	Object compile: 'findElementOrNil: anObject ^ nil' classified: '*VM-Plugins-Primitives-Overrides-Tests'.
 	self assert: VMPrimitiveOverrides lookupChecks isNil.
 	self assert: VMPrimitiveOverrides implementorsChecks isNil.
 	self assertCanUnderstand: OrderedCollection selector: #printOn:.
 	self assertImplementorsOf: #printOn: in: (OrderedCollection withAll: { Object. OrderedCollection. Object class }) ] ensure: [
-		MethodDictionary methodDict at: #scanFor: put: method ].
+		MethodDictionary methodDict at: #scanFor: put: method.
+		(Object includesSelector: #findElementOrNil:) ifTrue: [ Object removeSelector: #findElementOrNil: ] ].
+	"the removal was announced, and verified: the checks are back"
+	self assert: VMPrimitiveOverrides lookupChecks identicalTo: canChecks.
 	VMPrimitiveOverrides verifyLookup.
 	self assert: VMPrimitiveOverrides lookupChecks identicalTo: canChecks.
 	self assert: VMPrimitiveOverrides implementorsChecks identicalTo: implementorsChecks.
@@ -466,7 +476,7 @@ VMPrimitiveOverridesLookupTest >> testImplementorsOfNilMethod [
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testClassSideOverrides [
-	"A class side that overrides a message that Pharo's canUnderstand: or allImplementorsOf: sends: the primitives do not read that class, and the overrides answer what Pharo's code answers, for the class, a subclass, their instances (respondsTo:) and the implementors"
+	"A class side that overrides a message that Pharo's canUnderstand: or allImplementorsOf: sends: the primitives do not read that class (primitive_canunderstand answers 1: whatever the selector), and the overrides answer what Pharo's code answers, for the class, a subclass, their instances (respondsTo:) and the implementors"
 
 	| sources |
 	sources := #( '>> aSelector ^ nil' 'compiledMethodAt: aSelector ^ nil' 'compiledMethodAt: aSelector ifPresent: aBlock ^ nil' 'withAllSuperclassesDo: aBlock aBlock value: self' 'methodDict ^ MethodDictionary new'
@@ -478,8 +488,8 @@ VMPrimitiveOverridesLookupTest >> testClassSideOverrides [
 		class := classes first.
 		subclass := classes last.
 		(VMPrimitiveOverrides hasLookup and: [ #( 'includesSelector:' '>>' 'compiledMethodAt: aSelector ^' ) noneSatisfy: [ :each | source beginsWith: each ] ]) ifTrue: [
-			self assert: (self primCanUnderstand: #lkFoo in: class) isNil description: source.
-			self assert: (self primCanUnderstand: #printString in: subclass) isNil description: source.
+			self assert: (self primCanUnderstand: #lkFoo in: class) equals: 1.
+			self assert: (self primCanUnderstand: #printString in: subclass) equals: 1.
 			self assert: (self primCanUnderstand: #printString in: class class) notNil description: source ].
 		(VMPrimitiveOverrides hasLookup and: [ #( 'includesSelector:' 'methodDict' '>>' 'compiledMethodAt: aSelector ^' ) anySatisfy: [ :each | source beginsWith: each ] ]) ifTrue: [
 			self assert: (self primImplementorsOf: #lkFoo in: { Object. class. subclass. class class }) equals: #( 2 ).
@@ -499,21 +509,21 @@ VMPrimitiveOverridesLookupTest >> testClassSideOverrides [
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testCanUnderstandOtherSuperclasses [
-	"A superclass slot that holds an object that is not a behavior, of 3 slots or of 2: Pharo's code sends it messages it does not understand, and so does the override"
+	"A superclass slot that holds an object that is not a behavior, of 3 slots or of 2: Pharo's code sends it messages it does not understand, and so does the override. The primitive answers 1 for an object of 3 slots (the lookup of the checks from its class, Array, does not reach them) and nil for one of fewer (not shaped as a behavior)"
 
 	| behavior |
 	behavior := Behavior new.
-	{ Array with: nil with: nil with: nil. Array with: nil with: Object methodDict with: nil. 3 @ 4. Object new } do: [ :superclass |
+	{ Array with: nil with: nil with: nil. Array with: nil with: Object methodDict with: nil. 3 @ 4. Object new } with: #( 1 1 nil nil ) do: [ :superclass :answer |
 		behavior instVarAt: 1 put: superclass.
 		VMPrimitiveOverrides hasLookup ifTrue: [
-			self assert: (self primCanUnderstand: #lkNoSuchSelector in: behavior) isNil.
-			self assert: (self primCanUnderstand: #printString in: behavior) isNil ].
+			self assert: (self primCanUnderstand: #lkNoSuchSelector in: behavior) equals: answer.
+			self assert: (self primCanUnderstand: #printString in: behavior) equals: answer ].
 		#( #lkNoSuchSelector #printString ) do: [ :selector | self assertCanUnderstand: behavior selector: selector ] ]
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testChecksOfOtherMethods [
-	"Checks that name another method for a message sent to the behaviors, to the dictionaries, or to the selector, as after a change of Pharo's method: the primitives do not stand for that code. Behavior's methods and MethodDictionary's are reached from every behavior, so the primitives answer 0 (no behavior); basicIdentityHash, from the class of the selector, nil"
+	"Checks that name another method for a message sent to the behaviors, to the dictionaries, or to the selector, as after a change of Pharo's method: the primitives do not stand for that code. Behavior's methods and MethodDictionary's are reached from every behavior, so the primitives answer 0 (no behavior); basicIdentityHash, from the class of the selector, nil; with another anchor, 1 (not for this behavior) and the index of the element"
 
 	| other checks |
 	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
@@ -542,10 +552,10 @@ VMPrimitiveOverridesLookupTest >> testChecksOfOtherMethods [
 	checks := self implementorsChecks copy.
 	checks at: 5 put: { #basicIdentityHash. other }.
 	self assert: (VMPrimitiveOverrides primImplementorsOf: #printOn: in: { Object. Object class } from: 1 to: 2 checks: checks) isNil.
-	"another anchor: the same failures, at a class that not every lookup reaches, answer nil"
+	"another anchor: the same failures, at a class that not every lookup reaches, answer 1 (for this behavior)"
 	checks := self checks copy.
 	checks at: 2 put: nil; at: 3 put: (checks third copy at: 2 put: other; yourself).
-	self assert: (VMPrimitiveOverrides primCanUnderstand: #printString in: OrderedCollection checks: checks) isNil.
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #printString in: OrderedCollection checks: checks) equals: 1.
 	checks := self implementorsChecks copy.
 	checks at: 2 put: nil; at: 3 put: (checks third copy at: 2 put: other; yourself).
 	self assert: (VMPrimitiveOverrides primImplementorsOf: #printOn: in: { Object. Object class } from: 1 to: 2 checks: checks) equals: #( 1 ).
@@ -578,12 +588,12 @@ VMPrimitiveOverridesLookupTest >> testKeptLookups [
 	self assert: answers value equals: #( true false ).
 	"another method for the key"
 	metaclass methodDict at: #lkCheck put: m2.
-	self assert: answers value equals: #( nil nil ).
+	self assert: answers value equals: #( 1 1 ).
 	metaclass methodDict at: #lkCheck put: m1.
 	self assert: answers value equals: #( true false ).
 	"the key removed: the lookup goes on to Behavior, ProtoObject, and does not find it"
 	metaclass methodDict removeKey: #lkCheck.
-	self assert: answers value equals: #( nil nil ).
+	self assert: answers value equals: #( 1 1 ).
 	metaclass methodDict at: #lkCheck put: m1.
 	self assert: answers value equals: #( true false ).
 	"the same with metaclass as the anchor: the lookup fails there, for every behavior"
@@ -602,17 +612,17 @@ VMPrimitiveOverridesLookupTest >> testKeptLookups [
 	behavior instVarAt: 3 put: Object format.
 	self assert: answers value equals: #( false true ).
 	other methodDict at: #lkCheck put: m2.
-	self assert: answers value equals: #( nil nil ).
+	self assert: answers value equals: #( 1 1 ).
 	other methodDict removeKey: #lkCheck.
 	self assert: answers value equals: #( false true ).
 	"another superclass, set in the slot"
 	other instVarAt: 1 put: Behavior.
-	self assert: answers value equals: #( nil nil ).
+	self assert: answers value equals: #( 1 1 ).
 	other instVarAt: 1 put: metaclass.
 	self assert: answers value equals: #( false true ).
 	"another methodDict, set in the slot, with the method"
 	other instVarAt: 2 put: (MethodDictionary new at: #lkCheck put: m2; yourself).
-	self assert: answers value equals: #( nil nil ).
+	self assert: answers value equals: #( 1 1 ).
 	other instVarAt: 2 put: MethodDictionary new.
 	self assert: answers value equals: #( false true ).
 	"objects moved by the garbage collector"
@@ -626,7 +636,7 @@ VMPrimitiveOverridesLookupTest >> testKeptLookups [
 	checks := self checks.
 	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) equals: true.
 	behavior class methodDict at: #methodDict put: (behavior class compiler compile: 'methodDict ^ MethodDictionary new').
-	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) isNil.
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) equals: 1.
 	self assertCanUnderstand: behavior selector: #lkFoo.
 	behavior class methodDict removeKey: #methodDict.
 	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) equals: true
@@ -899,7 +909,7 @@ VMPrimitiveOverridesLookupTest >> testSelectorWithItsOwnHash [
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testKeptFailedLookups [
-	"primitive_canunderstand keeps the lookups that failed too (a class side that overrides superclass, a nil methodDict, a key with a nil method, a chain without the methods), and sees when they no longer fail"
+	"primitive_canunderstand keeps the lookups that failed too (a class side that overrides superclass, a nil methodDict, a key with a nil method, a chain without the methods), for which it answers 1, and sees when they no longer fail"
 
 	| classes class subclass method dictionary metaclass behavior answers |
 	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
@@ -907,8 +917,8 @@ VMPrimitiveOverridesLookupTest >> testKeptFailedLookups [
 	class := classes first.
 	subclass := classes last.
 	3 timesRepeat: [
-		self assert: (self primCanUnderstand: #lkFoo in: subclass) isNil.
-		self assert: (self primCanUnderstand: #printOn: in: class) isNil.
+		self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: 1.
+		self assert: (self primCanUnderstand: #printOn: in: class) equals: 1.
 		self assertCanUnderstand: subclass selector: #lkFoo ].
 	method := class class methodDict at: #superclass.
 	class class methodDict removeKey: #superclass.
@@ -917,20 +927,20 @@ VMPrimitiveOverridesLookupTest >> testKeptFailedLookups [
 	self assert: (self primCanUnderstand: #printOn: in: class) equals: true.
 	class class methodDict at: #superclass put: method.
 	#superclass flushCache.
-	self assert: (self primCanUnderstand: #lkFoo in: subclass) isNil.
+	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: 1.
 	"a metaclass whose methodDict is nil"
 	class class methodDict removeKey: #superclass.
 	dictionary := class class methodDict.
 	class class instVarAt: 2 put: nil.
-	self assert: (self primCanUnderstand: #lkFoo in: subclass) isNil.
-	self assert: (self primCanUnderstand: #lkFoo in: subclass) isNil.
+	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: 1.
+	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: 1.
 	class class instVarAt: 2 put: dictionary.
 	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: true.
 	"a key with a nil method where the probe stops, then its method again"
 	class class methodDict at: #superclass put: method.
 	class class methodDict array at: (class class methodDict scanFor: #superclass) put: nil.
-	self assert: (self primCanUnderstand: #lkFoo in: subclass) isNil.
-	self assert: (self primCanUnderstand: #lkFoo in: subclass) isNil.
+	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: 1.
+	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: 1.
 	class class methodDict array at: (class class methodDict scanFor: #superclass) put: Behavior >> #superclass.
 	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: true.
 	class class methodDict removeKey: #superclass.
@@ -943,24 +953,245 @@ VMPrimitiveOverridesLookupTest >> testKeptFailedLookups [
 	answers := (1 to: 3) collect: [ :each | self primCanUnderstand: #lkFoo in: behavior ].
 	metaclass instVarAt: 1 put: Behavior.
 	answers := answers copyWith: (self primCanUnderstand: #lkFoo in: behavior).
-	self assert: answers equals: #( nil nil nil false )
+	self assert: answers equals: #( 1 1 1 false )
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testDeepChains [
-	"Chains of anonymous subclasses of Object: the lookups of the checks from their metaclasses are as long as the chain and 6 more; the primitive keeps up to 64 levels, and answers nil beyond"
+	"Chains of anonymous subclasses of Object: the lookups of the checks from their metaclasses are as long as the chain and 6 more; the primitive keeps up to 64 levels, and answers 1 beyond (a failed lookup it keeps too: the selectors are not found in the first 64 levels), until the chain is shorter"
 
-	| deep answers |
+	| deep answers level58 level60 |
 	deep := Object.
 	answers := Dictionary new.
 	1 to: 70 do: [ :depth |
 		deep := deep newAnonymousSubclass.
+		depth = 10 ifTrue: [ level60 := deep ].
+		depth = 12 ifTrue: [ level58 := deep ].
 		(#( 30 40 57 59 70 ) includes: depth) ifTrue: [
 			VMPrimitiveOverrides hasLookup ifTrue: [ answers at: depth put: (self primCanUnderstand: #yourself in: deep) ].
 			#( #yourself #lkNoSuchSelector ) do: [ :selector | self assertCanUnderstand: deep selector: selector ] ] ].
+	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self ].
+	self assert: (answers at: 30) equals: true.
+	self assert: (answers at: 40) equals: true.
+	self assert: (answers at: 57) equals: true.
+	self assert: (answers at: 70) equals: 1.
+	self assert: (self primCanUnderstand: #yourself in: deep) equals: 1.
+	self assert: (self primCanUnderstand: #lkNoSuchSelector in: deep) equals: 1.
+	"the metaclass at level 60 of the lookup (that of the 10th class) made a subclass of Object class: a lookup of 66 levels, 1 again; the one at level 58: 64 levels, read"
+	level60 class instVarAt: 1 put: Object class.
+	self assert: (self primCanUnderstand: #yourself in: deep) equals: 1.
+	level58 class instVarAt: 1 put: Object class.
+	self assert: (self primCanUnderstand: #yourself in: deep) equals: true.
+	self assert: (self primCanUnderstand: #lkNoSuchSelector in: deep) equals: false
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testNilReceiver [
+	"Behavior>>#canUnderstand: run on nil (by reflection, or installed in another class): Pharo's code sends classAndMethodFor:do:ifAbsent: to nil, which does not understand it; the primitive answers nil for a receiver that is not a behavior, so the override does the same"
+
+	| method |
+	method := Behavior >> #canUnderstand:.
+	#lkNoSuchSelector basicIdentityHash.
 	VMPrimitiveOverrides hasLookup ifTrue: [
-		self assert: (answers at: 30) equals: true.
-		self assert: (answers at: 40) equals: true.
-		self assert: (answers at: 57) equals: true.
-		self assert: (answers at: 70) isNil ]
+		#( #printOn: #lkNoSuchSelector #yourself ) do: [ :selector |
+			self assert: (self primCanUnderstand: selector in: nil) isNil.
+			self assert: (self primCanUnderstand: selector in: 3) isNil.
+			self assert: (self primCanUnderstand: selector in: Object new) isNil ] ].
+	#( #printOn: #lkNoSuchSelector ) do: [ :selector |
+		self
+			assert: (self answerOf: [ method valueWithReceiver: nil arguments: { selector } ])
+			equals: (self pharo: [ self answerOf: [ method valueWithReceiver: nil arguments: { selector } ] ]).
+		self assert: (self answerOf: [ method valueWithReceiver: nil arguments: { selector } ]) equals: MessageNotUnderstood ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testImplementorsLoopChanged [
+	"OrderedCollection>>#select:thenCollect:, which Pharo's allImplementorsOf: sends, changed after the load (a copy that logs, then one that answers an Array, put into the dictionary without an announcement): the loop that stands for it (implementorsLoop) does not run, and the answers and the side effects are those of the changed method"
+
+	| method behaviors log run |
+	method := OrderedCollection >> #select:thenCollect:.
+	self assert: VMPrimitiveOverrides implementorsLoop identicalTo: method.
+	behaviors := (SystemNavigation default allBehaviors first: 100) asOrderedCollection.
+	log := OrderedCollection new.
+	run := [ :source |
+	       | changed answers |
+	       changed := OrderedCollection compiler compile: source.
+	       [
+	       OrderedCollection methodDict at: #select:thenCollect: put: changed.
+	       #select:thenCollect: flushCache.
+	       answers := #( #printOn: #lkNoSuchSelector ) collect: [ :selector |
+		                  | counts |
+		                  counts := OrderedCollection with: log size.
+		                  {
+			                  (VMPrimitiveOverrides implementorsOf: selector in: behaviors checks: self implementorsChecks).
+			                  (counts add: log size).
+			                  (behaviors select: [ :class | class includesSelector: selector ] thenCollect: [ :class | class >> selector ]).
+			                  (counts add: log size).
+			                  (SystemNavigation default allImplementorsOf: selector).
+			                  (counts add: log size).
+			                  (self pharo: [ SystemNavigation default allImplementorsOf: selector ]).
+			                  (counts add: log size).
+			                  counts first } ] ] ensure: [
+		       OrderedCollection methodDict at: #select:thenCollect: put: method.
+		       #select:thenCollect: flushCache ].
+	       answers ].
+	Smalltalk globals at: #VMPrimitiveOverridesLookupTestHolder put: log.
+	[
+	(run value: 'select: s thenCollect: c (Smalltalk at: #VMPrimitiveOverridesLookupTestHolder) add: #stc. ^ super select: s thenCollect: c')
+		do: [ :each |
+			self assert: (self sameElements: (each at: 1) as: (each at: 3)).
+			self assert: (self sameElements: (each at: 5) as: (each at: 7)).
+			self assert: (each at: 1) class equals: OrderedCollection.
+			{ 2. 4. 6. 8 } doWithIndex: [ :at :count | self assert: (each at: at) equals: (each at: 9) + count ] ].
+	(run value: 'select: s thenCollect: c ^ (self asArray select: s) collect: c') do: [ :each |
+		self assert: (each at: 1) class equals: Array.
+		self assert: (each at: 5) class equals: Array.
+		self assert: (self sameElements: (each at: 1) as: (each at: 3)).
+		self assert: (self sameElements: (each at: 5) as: (each at: 7)) ] ] ensure: [
+		Smalltalk globals removeKey: #VMPrimitiveOverridesLookupTestHolder ifAbsent: [  ] ].
+	self assert: (OrderedCollection lookupSelector: #select:thenCollect:) identicalTo: method.
+	self assertImplementorsOf: #printOn: in: behaviors
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testForwardedDictionaries [
+	"A method dictionary on the lookups of the checks made a forwarder (MethodDictionary>>#grow ends with becomeForward:, and the class's slot holds the forwarder until the VM follows it): the primitives answer nil, not 0 (the VM follows it, a plugin cannot: the checks still hold), and the overrides keep the checks"
+
+	| canChecks implementorsChecks behaviors answers |
+	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
+	canChecks := VMPrimitiveOverrides lookupChecks.
+	implementorsChecks := VMPrimitiveOverrides implementorsChecks.
+	behaviors := { Object. OrderedCollection. Object class }.
+	answers := OrderedCollection new.
+	{ Behavior. Object. Collection. HashedCollection. ProtoObject. Class. ClassDescription } do: [ :class |
+		| dictionary |
+		dictionary := class methodDict.
+		dictionary becomeForward: dictionary copy.
+		answers add: (VMPrimitiveOverrides primCanUnderstand: #add: in: OrderedCollection checks: canChecks).
+		dictionary := class methodDict.
+		dictionary becomeForward: dictionary copy.
+		answers add: (VMPrimitiveOverrides primImplementorsOf: #printOn: in: behaviors from: 1 to: 3 checks: implementorsChecks).
+		dictionary := class methodDict.
+		dictionary becomeForward: dictionary copy.
+		self assert: (OrderedCollection canUnderstand: #add:).
+		dictionary := class methodDict.
+		dictionary becomeForward: dictionary copy.
+		self
+			assert: (self same: (behaviors asOrderedCollection implementorsOf: #printOn: checks: implementorsChecks) as: (self pharoImplementorsOf: #printOn: in: behaviors asOrderedCollection))
+			description: class name.
+		self assert: VMPrimitiveOverrides lookupChecks identicalTo: canChecks.
+		self assert: VMPrimitiveOverrides implementorsChecks identicalTo: implementorsChecks ].
+	self deny: (answers includes: 0).
+	"the forwarders were met (that of Behavior's dictionary at least, which both lookups read)"
+	self assert: answers first isNil.
+	self assert: answers second isNil.
+	self assert: (answers allSatisfy: [ :each | each isNil or: [ each == true or: [ each isArray ] ] ]).
+	"a full garbage collection follows the forwarders that are left"
+	Smalltalk garbageCollect.
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #add: in: OrderedCollection checks: canChecks) equals: true
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testImplementorsMinimumRead [
+	"allImplementorsOf: may run in another process while updateLookup runs: updateLookup sets implementorsMinimum in one assignment, never to nil, and implementorsOf:in:checks: takes a nil one as a minimum not met (Pharo's expression), not as an error"
+
+	| behaviors minimum assignments |
+	behaviors := (SystemNavigation default allBehaviors first: 100) asOrderedCollection.
+	minimum := VMPrimitiveOverrides classPool at: #ImplementorsMinimum.
+	self assert: minimum equals: VMPrimitiveOverrides implementorsMinimumOfThisVM.
+	[
+	VMPrimitiveOverrides classPool at: #ImplementorsMinimum put: nil.
+	self assertImplementorsOf: #printOn: in: behaviors.
+	self assertImplementorsOf: #lkNoSuchSelector in: behaviors ] ensure: [ VMPrimitiveOverrides classPool at: #ImplementorsMinimum put: minimum ].
+	assignments := (VMPrimitiveOverrides class >> #updateLookup) ast allChildren select: [ :each |
+		               each isAssignment and: [ each variable name = #ImplementorsMinimum ] ].
+	self assert: assignments size equals: 1.
+	self deny: (assignments first value isLiteralNode and: [ assignments first value value isNil ]).
+	VMPrimitiveOverrides updateLookup.
+	self assert: (VMPrimitiveOverrides classPool at: #ImplementorsMinimum) equals: minimum
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testSmallDictionariesOfTheVM [
+	"The VM's lookup searches a method dictionary of 9 keys or fewer from its first key to its last (StackInterpreter>>#lookupMethodInDictionary:), where Pharo's scanFor: stops at a nil key: a class side of 8 keys with superclass, or includesSelector:, one slot after its place and that place nil runs that method (the VM finds it), which Pharo's includesSelector: does not see. The primitives' lookups of the checks find it too, so that Pharo's code answers; in a dictionary of 32 keys the VM does not find it either, and the primitives read the class"
+
+	| scratch build class |
+	#lkNoSuchSelector basicIdentityHash.
+	scratch := (self classWithClassSide: 'superclass ^ nil') class.
+	scratch methodDict at: #includesSelector: put: (scratch compiler compile: 'includesSelector: s ^ false').
+	build := [ :selector :size |
+	         | dictionary slot |
+	         dictionary := MethodDictionary new: size.
+	         slot := (self homeOf: selector size: dictionary basicSize) \\ dictionary basicSize + 1.
+	         dictionary basicAt: slot put: selector.
+	         dictionary array at: slot put: (scratch methodDict at: selector).
+	         dictionary instVarNamed: 'tally' put: 1.
+	         self deny: (dictionary includesKey: selector).
+	         dictionary ].
+	"8 keys: found by the VM"
+	class := Object newAnonymousSubclass.
+	class compile: 'printOn: s s nextPutAll: ''lk'''.
+	class class methodDict: (build value: #superclass value: 4).
+	self assert: class class methodDict basicSize <= 9.
+	#superclass flushCache.
+	self assert: class superclass isNil.
+	VMPrimitiveOverrides hasLookup ifTrue: [ self assert: (self primCanUnderstand: #printString in: class) equals: 1 ].
+	#( #printString #yourself #printOn: #lkNoSuchSelector ) do: [ :selector |
+		self assertCanUnderstand: class selector: selector.
+		self assert: (class new respondsTo: selector) equals: (self pharo: [ class new respondsTo: selector ]) ].
+	class class methodDict: (build value: #includesSelector: value: 4).
+	#superclass flushCache.
+	#includesSelector: flushCache.
+	self deny: (class includesSelector: #printOn:).
+	VMPrimitiveOverrides hasLookup ifTrue: [ self assert: (self primImplementorsOf: #printOn: in: { Object. class. Object class }) equals: { Object. 2 } ].
+	self assertImplementorsOf: #printOn: in: (OrderedCollection withAll: { Object. class. Object class }).
+	"32 keys: the VM stops at the nil too"
+	class class methodDict: (build value: #superclass value: 20).
+	self assert: class class methodDict basicSize equals: 32.
+	#superclass flushCache.
+	#includesSelector: flushCache.
+	self assert: class superclass identicalTo: Object.
+	VMPrimitiveOverrides hasLookup ifTrue: [ self assert: (self primCanUnderstand: #printString in: class) equals: true ].
+	#( #printString #yourself #lkNoSuchSelector ) do: [ :selector | self assertCanUnderstand: class selector: selector ].
+	class class methodDict: MethodDictionary new.
+	#superclass flushCache
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testLookupFallback [
+	"A class whose class side overrides superclass: primitive_canunderstand answers 1 for it and for its subclass, whatever the selector; canUnderstand: then keeps it (lookupFallback), and lookupChecksFor: answers nil for it alone, so that its next calls run Pharo's code without calling the primitive. updateLookup, or an announced change of a method of a selector of the checks, forgets it"
+
+	| classes class subclass other |
+	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
+	#lkNoSuchSelector basicIdentityHash.
+	classes := self classesWithClassSide: 'superclass ^ super superclass'.
+	class := classes first.
+	subclass := classes last.
+	#( #lkFoo #lkNoSuchSelector #printOn: ) do: [ :selector |
+		self assert: (self primCanUnderstand: selector in: class) equals: 1.
+		self assert: (self primCanUnderstand: selector in: subclass) equals: 1 ].
+	VMPrimitiveOverrides updateLookup.
+	self assert: VMPrimitiveOverrides lookupFallback isNil.
+	self assert: (VMPrimitiveOverrides lookupChecksFor: class) identicalTo: VMPrimitiveOverrides lookupChecks.
+	self assert: (class canUnderstand: #lkFoo).
+	self assert: VMPrimitiveOverrides lookupFallback identicalTo: class.
+	self assert: (VMPrimitiveOverrides lookupChecksFor: class) isNil.
+	self assert: (VMPrimitiveOverrides lookupChecksFor: Object) identicalTo: VMPrimitiveOverrides lookupChecks.
+	self deny: (class canUnderstand: #lkNoSuchSelector).
+	self assert: (Object canUnderstand: #printOn:).
+	self assert: (class new respondsTo: #printOn:).
+	self assert: VMPrimitiveOverrides lookupFallback identicalTo: class.
+	self assert: (subclass canUnderstand: #lkFoo).
+	self assert: VMPrimitiveOverrides lookupFallback identicalTo: subclass.
+	self assert: (class canUnderstand: #lkFoo).
+	self assert: VMPrimitiveOverrides lookupFallback identicalTo: class.
+	"an announced change of a method of a selector of the checks, in any class"
+	other := self classWithClassSide: 'scanFor: anObject ^ 0'.
+	other class removeSelector: #scanFor:.
+	self assert: VMPrimitiveOverrides lookupFallback isNil.
+	self assert: (class canUnderstand: #lkFoo).
+	VMPrimitiveOverrides hidden: false.
+	self assert: VMPrimitiveOverrides lookupFallback isNil.
+	{ class. subclass. class class } do: [ :each |
+		#( #lkFoo #printString #lkNoSuchSelector ) do: [ :selector | self assertCanUnderstand: each selector: selector ] ]
 ]
