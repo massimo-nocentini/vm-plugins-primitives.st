@@ -84,6 +84,8 @@ VMPrimitiveOverridesDateTest >> dates [
 		add: (Date starting: (self rawDateAndTime: { 2460000. 90000. 0. 1 hours }) duration: (Duration days: 1));
 		add: (Date starting: (self rawDateAndTime: { 2460000. -10. 2000000001. -2 hours }) duration: (Duration days: 1));
 		add: (Date starting: (self rawDateAndTime: { 2460000. 100. -5. Duration zero }) duration: (Duration days: 1));
+		add: (Date starting: (self rawDateAndTime: { 2460000. 86399. 2000000000. Duration zero }) duration: (Duration days: 1));
+		add: (Date starting: (self rawDateAndTime: { 2460000. 0. -1. Duration zero }) duration: (Duration days: 1));
 		add: (VMPrimitiveOverridesDate starting: (DateAndTime year: 2020 month: 3 day: 31)).
 	^ dates
 ]
@@ -120,7 +122,7 @@ VMPrimitiveOverridesDateTest >> fingerprintOf: anObject [
 VMPrimitiveOverridesDateTest >> julianDays [
 	"Random days of the years 1 to 3000, days around the ends of the range of DateAndTime class>>#midnightOfJulianDayOrNil:offset: (1721426, the 1 January of the year 1, and 1e9), and days outside it: before the year 1, around -32045 (where the julian days of Pharo stop being inverses), negative, beyond 1e9"
 
-	^ ((1 to: 150) collect: [ :i | 1721425 + (random nextInteger: 1095727) ]) ,
+	^ ((1 to: 500) collect: [ :i | 1721425 + (random nextInteger: 1095727) ]) ,
 	  ((1721420 to: 1721432) , (999999995 to: 1000000005) , (-32050 to: -32040)) asArray ,
 	  { 0. -1. 1. -1000000. 1721058. 1721059. 1721060. 2299160. 2299161. 2440588. 2451545. 2460000. 999000000. 1500000000 }
 ]
