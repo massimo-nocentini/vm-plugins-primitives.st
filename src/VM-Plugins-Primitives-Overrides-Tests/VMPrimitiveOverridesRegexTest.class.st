@@ -150,7 +150,7 @@ VMPrimitiveOverridesRegexTest >> randomPiece: random depth: depth [
 	| atom kind quantifier |
 	kind := random nextInteger: (depth > 0 ifTrue: [ 12 ] ifFalse: [ 9 ]).
 	atom := kind <= 4
-		        ifTrue: [ { (#( 'a' 'b' 'c' 'ab' 'A' ' ' '\.' '1' ) at: (random nextInteger: 8)). false } ]
+		        ifTrue: [ { (#( 'a' 'b' 'c' 'ab' 'A' ' ' '\.' '1' ) , self wideAtoms at: (random nextInteger: 8 + self wideAtoms size)). false } ]
 		        ifFalse: [
 			        kind <= 7
 				        ifTrue: [ { (#( '.' '[ab]' '[^a]' '[a-c]' '\w' '\d' '\s' '\W' '[[:alpha:]]' ':isVowel:' '[^[:space:]]' ) at: (random nextInteger: 11)). false } ]
@@ -172,10 +172,10 @@ VMPrimitiveOverridesRegexTest >> randomPiece: random depth: depth [
 
 { #category : 'data' }
 VMPrimitiveOverridesRegexTest >> randomString: random [
-	"A string of 0 to 10 characters, mostly a and b, with others that the random regexes name, and line ends"
+	"A string of 0 to 10 characters, mostly a and b, with others that the random regexes name, line ends, and wideCharacters"
 
 	| alphabet |
-	alphabet := 'aabbcAB 1_.' , (String with: Character cr with: Character lf).
+	alphabet := 'aabbcAB 1_.' , (String with: Character cr with: Character lf) , self wideCharacters.
 	^ String streamContents: [ :stream |
 		  (random nextInteger: 11) - 1 timesRepeat: [ stream nextPut: (alphabet at: (random nextInteger: alphabet size)) ] ]
 ]
@@ -309,4 +309,21 @@ VMPrimitiveOverridesRegexTest >> withoutDebugIds: aString [
 		[ index <= aString size and: [ (aString at: index) isDigit ] ] whileTrue: [ index := index + 1 ] ].
 	stream nextPutAll: (aString copyFrom: index to: aString size).
 	^ stream contents
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> wideAtoms [
+	"Atoms of the random regexes made of wideCharacters: alone, as several prefixes of a search, and in a class"
+
+	| e y |
+	e := String with: self wideCharacters first.
+	y := String with: (self wideCharacters at: 2).
+	^ { e. y. ('(' , e , '|' , y , ')'). ('[' , self wideCharacters , ']') }
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> wideCharacters [
+	"e with an acute accent (233), y with a diaeresis (255, whose upper case is 376), A with a macron (256), alpha (945): around the map of 256 characters of the override of RxMatchOptimizer>>#prefixTester"
+
+	^ String withAll: ({ 233. 255. 256. 945 } collect: [ :each | Character value: each ])
 ]
