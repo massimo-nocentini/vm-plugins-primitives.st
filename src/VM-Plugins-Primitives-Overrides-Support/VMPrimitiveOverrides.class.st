@@ -4,13 +4,13 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `SequenceableCollection>>#sort` and `#sorted`, `OrderedCollection>>#sort` and `SortedCollection>>#reSort` (behind `asSortedCollection`, `as: SortedCollection`, `addAll:` without a sort block) sort an `Array` of numbers or of strings with `primitiveSortObjects` of the `TimSortPlugin`;
 - `ZnBase64Encoder>>#encode:` and `#decode:` (behind `base64Encoded` and `base64Decoded`) go through `primitiveBase64Encode` and `primitiveBase64Decode` of the `SimdUTFPlugin` when the configuration and the input are ones that SimdUTF answers exactly as Zinc does;
 - `MD5>>#initialize` copies its literal state, so that the `MD5Plugin` can update it (Pharo's literal is read-only and shared by every instance);
-- `SmallInteger>>#printStringBase:nDigits:` puts Characters with `at:put:` (Pharo's `byteAt:put:` of a Character fails its primitive on every digit);
+- `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printStringBase:length:padded:`, `printPaddedWith:to:` and the printing of LargeIntegers) and `#printStringBase:nDigits:` let `primitive_printinteger` of the `UtilsPlugin` (version 1.2) write the characters; `printStringBase:nDigits:` also puts Characters with `at:put:` (Pharo's `byteAt:put:` of a Character fails its primitive on every digit);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
-- `VMPrimitiveOverrides hasTimSort` and `hasSimdUTF` tell whether the VM has the plugins (asked once per session).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF` and `hasPrinting` tell whether the VM has the plugins, and a UtilsPlugin with the printing (asked once per session; the overrides of printing call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
 
 Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
 "
@@ -23,8 +23,8 @@ Class {
 		'Plugins',
 		'PluginsSession'
 	],
-	#category : 'VM-Plugins-Primitives-Overrides',
-	#package : 'VM-Plugins-Primitives-Overrides'
+	#category : 'VM-Plugins-Primitives-Overrides-Support',
+	#package : 'VM-Plugins-Primitives-Overrides-Support'
 }
 
 { #category : 'base64' }
@@ -95,6 +95,13 @@ VMPrimitiveOverrides class >> base64WhiteSpace [
 ]
 
 { #category : 'plugins' }
+VMPrimitiveOverrides class >> hasPrinting [
+	"Whether the VM has a UtilsPlugin with primitive_printinteger (version 1.2 or later)"
+
+	^ self plugins at: #printing
+]
+
+{ #category : 'plugins' }
 VMPrimitiveOverrides class >> hasSimdUTF [
 	"Whether the VM has the SimdUTFPlugin"
 
@@ -110,8 +117,9 @@ VMPrimitiveOverrides class >> hasTimSort [
 
 { #category : 'switch' }
 VMPrimitiveOverrides class >> hidden [
+	"Sent by every override, before its primitive (true only when set: printString depends on it)"
 
-	^ Hidden ifNil: [ false ]
+	^ Hidden == true
 ]
 
 { #category : 'switch' }
@@ -124,6 +132,7 @@ VMPrimitiveOverrides class >> hidden: aBoolean [
 { #category : 'class initialization' }
 VMPrimitiveOverrides class >> initialize [
 
+	Hidden := false.
 	Base64Maps := nil.
 	PluginsSession := nil
 ]
@@ -136,6 +145,7 @@ VMPrimitiveOverrides class >> plugins [
 		Plugins := Dictionary new
 			           at: #TimSortPlugin put: self primTimSortInfo notNil;
 			           at: #SimdUTFPlugin put: self primSimdUTFInfo notNil;
+			           at: #printing put: (0 primPrintBase: 10 length: 0 mode: 0) = '0';
 			           yourself.
 		PluginsSession := Smalltalk session ].
 	^ Plugins

@@ -5,7 +5,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Tests` (group `Tests`): their tests, on both ways;
 - `VM-Plugins-Primitives-Cairo` (group `Cairo`, opt-in, not in `default`): the image side of the CairoPlugin (pharo-vm, `plugins/CairoPlugin`, `docs/CairoPlugin.md`), Athens drawing through cairo without the FFI's callout: `CairoPlugin install` patches the hot Athens-Cairo methods at run time (reversibly, `CairoPlugin uninstall`), each falling back to its original FFI callout when the primitive fails or the VM has no plugin;
 - `VM-Plugins-Primitives-Cairo-Tests` (group `CairoTests`) and `VM-Plugins-Primitives-Cairo-Benchmarks` (group `CairoBenchmarks`): its tests and benchmarks;
-- `VM-Plugins-Primitives-Overrides` (group `Overrides`, opt-in, not in `default`): overrides of methods of Pharo (sorting, Zinc's base64, MD5, integer printing, MatrixTransform2x3) that try primitives of the VM first and run Pharo's code otherwise, with the same answers (`VMPrimitiveOverrides`);
+- `VM-Plugins-Primitives-Overrides` (group `Overrides`, opt-in, not in `default`): overrides of methods of Pharo (sorting, Zinc's base64, MD5, integer printing, MatrixTransform2x3) that try primitives of the VM first and run Pharo's code otherwise, with the same answers; it requires `VM-Plugins-Primitives-Overrides-Support` (`VMPrimitiveOverrides` and the new methods the overrides send), loaded first, so that each override works as soon as it is compiled (the compiler itself prints integers and sorts);
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -42,7 +42,9 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'VM-Plugins-Primitives-Cairo-Benchmarks'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Cairo-Tests' ) ].
 		spec
-			package: 'VM-Plugins-Primitives-Overrides';
+			package: 'VM-Plugins-Primitives-Overrides-Support';
+			package: 'VM-Plugins-Primitives-Overrides'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' ) ].
 		spec

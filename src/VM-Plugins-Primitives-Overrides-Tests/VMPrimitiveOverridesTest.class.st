@@ -222,7 +222,8 @@ VMPrimitiveOverridesTest >> testMD5 [
 VMPrimitiveOverridesTest >> testOverridesArePresent [
 
 	#( #( SequenceableCollection sort ) #( SequenceableCollection sorted ) #( OrderedCollection sort ) #( SortedCollection reSort )
-	   #( ZnBase64Encoder encode: ) #( ZnBase64Encoder decode: ) #( MD5 initialize ) #( SmallInteger printStringBase:nDigits: )
+	   #( ZnBase64Encoder encode: ) #( ZnBase64Encoder decode: ) #( MD5 initialize ) #( SmallInteger printStringBase:nDigits: ) #( SmallInteger printStringBase: )
+	   #( SmallInteger printOn:base:length:padded: )
 	   #( MatrixTransform2x3 isPureTranslation ) ) do: [ :each |
 		self
 			assert: ((Smalltalk globals at: each first) >> each second) package name
@@ -237,6 +238,7 @@ VMPrimitiveOverridesTest >> testPlugins [
 
 	self assert: (VMPrimitiveOverrides hasTimSort isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasSimdUTF isKindOf: Boolean).
+	self assert: (VMPrimitiveOverrides hasPrinting isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF ] ])
 ]
 
@@ -253,6 +255,41 @@ VMPrimitiveOverridesTest >> testPrintStringBaseNDigits [
 				assert: (each printStringBase: base nDigits: 12)
 				equals: (each printStringBase: base length: 12 padded: true) ] ].
 	self assert: (1234 printStringBase: 10 nDigits: 4) class equals: ByteString
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesTest >> testPrinting [
+
+	| values |
+	VMPrimitiveOverrides hasPrinting ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.2 or later' ].
+	values := OrderedCollection new.
+	values addAll: { 0. 1. -1. 9. 10. -10. 35. 36. 255. -256. SmallInteger maxVal. SmallInteger minVal. SmallInteger maxVal - 1. SmallInteger minVal + 1 }.
+	1 to: 300 do: [ :k | values add: ((random next * (2 raisedTo: (random next * 61) floor)) floor * (random next < 0.5 ifTrue: [ -1 ] ifFalse: [ 1 ])) ].
+	values do: [ :value |
+		self assert: [ value printString ] isPharos: value printString.
+		self assert: [ value displayString ] isPharos: value printString.
+		self assert: [ String streamContents: [ :stream | value printOn: stream ] ] isPharos: value printString.
+		self assert: [ value printPaddedWith: $  to: 12 ] isPharos: value printString.
+		#( 2 3 8 10 16 36 ) do: [ :base |
+			self assert: [ value printStringBase: base ] isPharos: value printString.
+			self assert: [ value printStringRadix: base ] isPharos: value printString.
+			#( 0 1 5 25 70 ) do: [ :length |
+				self assert: [ value printStringBase: base length: length padded: true ] isPharos: value printString.
+				self assert: [ value printStringBase: base length: length padded: false ] isPharos: value printString.
+				value >= 0 ifTrue: [
+					self assert: [ value printStringBase: base nDigits: length ] isPharos: value printString ] ] ] ].
+	"the arguments that the primitive refuses run Pharo's code: its answers, or its errors"
+	self assert: [ 5 printStringBase: 37 ] isPharos: 'base 37'.
+	self assert: [ 5 printStringBase: 1 ] isPharos: 'base 1'.
+	self assert: [ 12345 printStringBase: 10 nDigits: 3 ] isPharos: 'too many digits'.
+	self assert: [ -5 printStringBase: 10 nDigits: 3 ] isPharos: 'negative'.
+	self assert: [ String streamContents: [ :stream | 5 printOn: stream base: 10 length: 3 padded: nil ] ] isPharos: 'padded: nil'.
+	self assert: [ String streamContents: [ :stream | 5 printOn: stream base: 10 length: nil padded: true ] ] isPharos: 'length nil'.
+	self assert: [ (2 raisedTo: 200) printString ] isPharos: 'a LargePositiveInteger'.
+	self assert: [ (2 raisedTo: 200) negated printStringBase: 16 ] isPharos: 'a LargeNegativeInteger'.
+	self assert: [ (1 to: 20) asArray printString ] isPharos: 'an Array'.
+	self assert: 1234 printString class equals: ByteString.
+	self assert: (Array with: 3 with: 4) printString equals: '#(3 4)'
 ]
 
 { #category : 'tests' }

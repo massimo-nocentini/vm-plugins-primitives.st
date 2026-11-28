@@ -88,7 +88,9 @@ CairoPlugin counters.			"the cairo calls made by the plugin, by function"
 
 ## Overrides
 
-The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces nine methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
+The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces eleven methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
+
+The group loads `VM-Plugins-Primitives-Overrides-Support` first: `VMPrimitiveOverrides` and the new methods that the overrides send. Each override then works as soon as it is compiled, which matters because the compiler itself prints integers and sorts.
 
 ```smalltalk
 Metacello new
@@ -103,15 +105,15 @@ Metacello new
 | `SortedCollection>>#reSort` | The same, for a SortedCollection without a sort block (`asSortedCollection`, `as: SortedCollection`, `addAll:`). |
 | `ZnBase64Encoder>>#encode:`, `#decode:` | Encoding and decoding go through the SimdUTFPlugin when the configuration and the input are ones SimdUTF answers exactly as Zinc does (this covers `base64Encoded` and `base64Decoded`). |
 | `MD5>>#initialize` | Copies its literal state. Pharo's literal is read-only and shared, and with an MD5Plugin every hash fails. |
-| `SmallInteger>>#printStringBase:nDigits:` | Stores the digits with `at:put:`. Pharo's `byteAt:put:` of a Character fails its primitive for every digit. |
+| `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printPaddedWith:to:` and the printing of LargeIntegers), `#printStringBase:nDigits:` | The UtilsPlugin writes the characters (`primitive_printinteger`, version 1.2 of the plugin). Without it, Pharo's code runs; there, `printStringBase:nDigits:` stores the digits with `at:put:`, because Pharo's `byteAt:put:` of a Character fails its primitive for every digit. |
 | `MatrixTransform2x3>>#isPureTranslation` | Its Smalltalk code compares the cells that the Matrix2x3Plugin compares. Pharo's swaps `a21` and `a22`, so without the plugin even the identity is not a translation. |
 
 - **The same answers.** Each override runs Pharo's code, unchanged, when the VM has no such plugin, when the primitive fails, or when the input is one the primitive might answer differently. In those cases you get Pharo's own result or error.
   - The sorts are stable, as Pharo's merge sort is.
   - One difference: `reSort` keeps equal but not identical elements (`1` and `1.0`) in their order, where Pharo's quicksort may swap them.
   - Base64 decoding takes the fast path only for characters of the alphabet, with white space only between quads and padding only at the end, because Zinc skips white space only between quads and SimdUTF anywhere.
-- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code. The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, and base64 under 17 configurations of the encoder, including corrupted inputs.
-  - `VMPrimitiveOverrides hasTimSort` and `hasSimdUTF` tell whether the VM has the plugins. The answer is asked once per session.
+- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code (for `printStringBase:nDigits:`, with `at:put:`). The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, and base64 under 17 configurations of the encoder, including corrupted inputs.
+  - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF` and `hasPrinting` tell whether the VM has the plugins, and a UtilsPlugin that prints. The answer is asked once per session.
 - **Speed** in milliseconds, with Pharo 15, Pharo's code → the override, median of 5 runs:
 
 | | Cog (native) | WebAssembly (node) |
@@ -122,7 +124,9 @@ Metacello new
 | `base64Encoded` of 1 MB | 41 → 0.5 | 152 → 1 |
 | `base64Decoded` of 1.3 MB (one line) | 78 → 1 | 367 → 3 |
 | decoding of 1.3 MB in lines of 76 with CRLF | 83 → 3 | 378 → 7 |
-| 100,000 `printStringBase: 10 nDigits: 8` | 48 → 23 | 166 → 102 |
+| 100,000 `printString` | 23 → 13 | 100 → 26 |
+| 100,000 `printStringBase: 16` | 28 → 11 | 127 → 23 |
+| 100,000 `printStringBase: 10 nDigits: 8` (stock Pharo → the override) | 48 → 13 | 166 → 27 |
 
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
 - **Unloading** the package removes the methods it replaced. Load Pharo's packages again to get them back.

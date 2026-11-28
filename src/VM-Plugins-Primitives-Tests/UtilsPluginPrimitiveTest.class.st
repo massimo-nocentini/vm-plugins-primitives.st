@@ -61,7 +61,8 @@ UtilsPluginPrimitiveTest >> testInfo [
 	info := UtilsPlugin info.
 	self assert: info size equals: 3.
 	self assert: info first equals: 1.
-	self assert: info second equals: 'UtilsPlugin 1.1'.
+	"1.2 adds primitive_printinteger, which VM-Plugins-Primitives-Overrides uses; this package works with both"
+	self assert: (#( 'UtilsPlugin 1.1' 'UtilsPlugin 1.2' ) includes: info second).
 	self assert: (#( 'native' 'emscripten' ) includes: info third)
 ]
 
