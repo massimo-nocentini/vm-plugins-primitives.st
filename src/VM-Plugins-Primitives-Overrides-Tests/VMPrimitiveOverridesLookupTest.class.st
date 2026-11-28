@@ -5,7 +5,9 @@ Class {
 	#name : 'VMPrimitiveOverridesLookupTest',
 	#superclass : 'TestCase',
 	#instVars : [
-		'random'
+		'random',
+		'keptChecks',
+		'keptImplementorsChecks'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Tests',
 	#package : 'VM-Plugins-Primitives-Overrides-Tests'
@@ -72,9 +74,9 @@ VMPrimitiveOverridesLookupTest >> pharo: aBlock [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesLookupTest >> checks [
-	"The checks of canUnderstand: for the methods of the image as they are now"
+	"The checks of canUnderstand: for the methods of the image as they are when the test starts, one Array for the whole test (the plugin keeps its lookups for one checks Array)"
 
-	^ VMPrimitiveOverrides currentLookupMethods first
+	^ keptChecks ifNil: [ keptChecks := VMPrimitiveOverrides currentLookupMethods first ]
 ]
 
 { #category : 'helpers' }
@@ -101,9 +103,9 @@ VMPrimitiveOverridesLookupTest >> classesWithClassSide: aSource [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesLookupTest >> implementorsChecks [
-	"The checks of allImplementorsOf: for the methods of the image as they are now"
+	"The checks of allImplementorsOf: for the methods of the image as they are when the test starts, one Array for the whole test"
 
-	^ VMPrimitiveOverrides currentLookupMethods last
+	^ keptImplementorsChecks ifNil: [ keptImplementorsChecks := VMPrimitiveOverrides currentLookupMethods last ]
 ]
 
 { #category : 'helpers' }
@@ -897,9 +899,9 @@ VMPrimitiveOverridesLookupTest >> testSelectorWithItsOwnHash [
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testKeptFailedLookups [
-	"primitive_canunderstand keeps the lookups that failed too (a class side that overrides superclass, a nil methodDict, a key with a nil method), and sees when they no longer fail"
+	"primitive_canunderstand keeps the lookups that failed too (a class side that overrides superclass, a nil methodDict, a key with a nil method, a chain without the methods), and sees when they no longer fail"
 
-	| classes class subclass method dictionary |
+	| classes class subclass method dictionary metaclass behavior answers |
 	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
 	classes := self classesWithClassSide: 'superclass ^ superclass'.
 	class := classes first.
@@ -932,7 +934,16 @@ VMPrimitiveOverridesLookupTest >> testKeptFailedLookups [
 	class class methodDict array at: (class class methodDict scanFor: #superclass) put: Behavior >> #superclass.
 	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: true.
 	class class methodDict removeKey: #superclass.
-	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: true
+	self assert: (self primCanUnderstand: #lkFoo in: subclass) equals: true.
+	"a class with no superclass: the lookup fails at the end of its chain, until it has one again (no message is sent to its instance meanwhile: the VM would not find doesNotUnderstand:)"
+	metaclass := Behavior newAnonymousSubclass.
+	behavior := metaclass basicNew.
+	behavior instVarAt: 1 put: nil; instVarAt: 2 put: MethodDictionary new; instVarAt: 3 put: Object format.
+	metaclass instVarAt: 1 put: nil.
+	answers := (1 to: 3) collect: [ :each | self primCanUnderstand: #lkFoo in: behavior ].
+	metaclass instVarAt: 1 put: Behavior.
+	answers := answers copyWith: (self primCanUnderstand: #lkFoo in: behavior).
+	self assert: answers equals: #( nil nil nil false )
 ]
 
 { #category : 'tests' }
