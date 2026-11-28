@@ -451,7 +451,8 @@ VMPrimitiveOverridesTest >> testOverridesArePresent [
 	   #( 'Number class' readFrom: ) #( 'Number class' readFrom:ifFail: ) #( 'Integer class' readFrom:base: ) #( 'Integer class' readFrom:ifFail: )
 	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
 	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
-	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: ) ) do: [ :each |
+	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: )
+	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) ) do: [ :each |
 		| class |
 		class := Smalltalk globals at: each first asString substrings first asSymbol.
 		(each first asString endsWith: ' class') ifTrue: [ class := class class ].
@@ -471,7 +472,8 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasPrinting isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasFloatPrinting isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasNumberParsing isKindOf: Boolean).
-	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF ] ])
+	self assert: (VMPrimitiveOverrides hasSHA256 isKindOf: Boolean).
+	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF or: [ VMPrimitiveOverrides usesSHA256 ] ] ])
 ]
 
 { #category : 'tests' }

@@ -9,12 +9,13 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `NumberParser>>#nextNumber` (behind the literals of the compiler and `NumberParser parse:`), `#nextIntegerBase:` and `#nextIntegerBase:ifFail:`, and before them `Number class>>#readFrom:` (behind `String>>#asNumber` and `Float readFrom:`), `#readFrom:ifFail:`, `Integer class>>#readFrom:base:` (behind `Integer readFrom:`) and `#readFrom:ifFail:` let `primitive_parsenumber` of the `UtilsPlugin` (version 1.3) read the decimal SmallIntegers and Floats of a ByteString or of a ReadStream on one;
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
 - `ChunkReadStream>>#next` (Pharo 13 and later, package `VM-Plugins-Primitives-Overrides-Pharo13`) and `#basicNextChunk` (Pharo 12, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
+- `SHA256>>#hashStream:` (behind `SHA256 hashMessage:` and `HMAC`) and `#processBuffer:` let `primitive_sha256` of the `UtilsPlugin` (version 1.4) hash the blocks: those of a `ReadStream` on a ByteArray or a ByteString in one call, from its collection, the others one by one; the padding stays Pharo's (`processFinalBuffer:bitLength:`);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), and one with the printing of Floats and the reading of numbers (1.3) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing` and `hasSHA256` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), and one with the blocks of SHA-256 (1.4) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
 
 Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
 "
@@ -156,6 +157,13 @@ VMPrimitiveOverrides class >> hasPrinting [
 ]
 
 { #category : 'plugins' }
+VMPrimitiveOverrides class >> hasSHA256 [
+	"Whether the VM has a UtilsPlugin with primitive_sha256 (version 1.4 or later)"
+
+	^ self plugins at: #sha256
+]
+
+{ #category : 'plugins' }
 VMPrimitiveOverrides class >> hasSimdUTF [
 	"Whether the VM has the SimdUTFPlugin"
 
@@ -202,6 +210,7 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #printing put: (0 primPrintBase: 10 length: 0 mode: 0) = '0';
 			           at: #floatPrinting put: (1.5 primPrintMode: 1) = '1.5';
 			           at: #numberParsing put: ('1.5' readStream primNextNumberMode: 0 maxExponent: 0) = 1.5;
+			           at: #sha256 put: (self primSHA256: (WordArray new: 8) bytes: ByteArray new from: 1 to: 0) notNil;
 			           yourself.
 		PluginsSession := Smalltalk session ].
 	^ Plugins
@@ -220,6 +229,14 @@ VMPrimitiveOverrides class >> primBase64Encode: bytes from: start to: stop optio
 	"A new ByteString, the characters written into destOrNil, a status word (an Integer), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
 
 	<primitive: 'primitiveBase64Encode' module: 'SimdUTFPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primSHA256: state bytes: bytes from: start to: stop [
+	"state, a WordArray of 8 (the hash values H0 to H7 of SHA-256), updated by the compression function on the bytes start to stop of bytes (an object of bytes, read-only or not), (stop - start + 1) / 64 blocks of 64; or nil, state unchanged, when the primitive failed: another state, a read-only one, a range that is not whole blocks in bytes, or a VM whose UtilsPlugin is older than 1.4 (pharo-vm, docs/UtilsPlugin.md)"
+
+	<primitive: 'primitive_sha256' module: 'UtilsPlugin'>
 	^ nil
 ]
 
@@ -280,6 +297,12 @@ VMPrimitiveOverrides class >> stringClasses [
 		  ByteSymbol.
 		  WideString.
 		  WideSymbol }
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> usesSHA256 [
+
+	^ self hidden not and: [ self hasSHA256 ]
 ]
 
 { #category : 'switch' }

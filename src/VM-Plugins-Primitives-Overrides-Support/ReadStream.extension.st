@@ -7,3 +7,10 @@ ReadStream >> primNextNumberMode: mode maxExponent: maxExponent [
 	<primitive: 'primitive_parsenumber' module: 'UtilsPlugin'>
 	^ nil
 ]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+ReadStream >> readLimitForOverrides [
+	"My readLimit: the index of the last element I read (Pharo 12 has no accessor of it)"
+
+	^ readLimit
+]
