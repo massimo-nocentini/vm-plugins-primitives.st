@@ -1,5 +1,5 @@
 "
-I check the overrides of `VM-Plugins-Primitives-Overrides`: each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. The comparisons of sorting and base64 are skipped when the VM has no TimSortPlugin or SimdUTFPlugin, those of the printing and the reading of numbers without a UtilsPlugin of version 1.2 or 1.3 (`testPlugins` says which it has); the others run on any VM.
+I check the overrides of `VM-Plugins-Primitives-Overrides`: each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. The comparisons of sorting and base64 are skipped when the VM has no TimSortPlugin or SimdUTFPlugin, those of the printing and the reading of numbers without a UtilsPlugin of version 1.2 or 1.3 (`testPlugins` says which it has); the others run on any VM. `VMPrimitiveOverridesLookupTest` checks the lookups (version 1.4), `VMPrimitiveOverridesChunkTest` the reading of chunks.
 
 Floats are compared by their bits (`comparable:`), so that -0.0 is not 0.0, and the readers of numbers by their answers, the classes of their errors, and where they leave their streams (`outcomesOfReading:`).
 "
@@ -471,6 +471,7 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasPrinting isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasFloatPrinting isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasNumberParsing isKindOf: Boolean).
+	self assert: (VMPrimitiveOverrides hasLookup isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF ] ])
 ]
 
