@@ -9,12 +9,13 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `NumberParser>>#nextNumber` (behind the literals of the compiler and `NumberParser parse:`), `#nextIntegerBase:` and `#nextIntegerBase:ifFail:`, and before them `Number class>>#readFrom:` (behind `String>>#asNumber` and `Float readFrom:`), `#readFrom:ifFail:`, `Integer class>>#readFrom:base:` (behind `Integer readFrom:`) and `#readFrom:ifFail:` let `primitive_parsenumber` of the `UtilsPlugin` (version 1.3) read the decimal SmallIntegers and Floats of a ByteString or of a ReadStream on one;
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
 - `ChunkReadStream>>#next` (Pharo 13 and later, package `VM-Plugins-Primitives-Overrides-Pharo13`) and `#basicNextChunk` (Pharo 12, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
-- `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
+- `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
+- `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), and one with the printing of Floats and the reading of numbers (1.3) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing, reading and `gcd:` call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
 
 Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
 "
@@ -142,6 +143,13 @@ VMPrimitiveOverrides class >> hasFloatPrinting [
 ]
 
 { #category : 'plugins' }
+VMPrimitiveOverrides class >> hasGcd [
+	"Whether the VM's LargeIntegers plugin has primDigitGcd"
+
+	^ self plugins at: #gcd
+]
+
+{ #category : 'plugins' }
 VMPrimitiveOverrides class >> hasNumberParsing [
 	"Whether the VM has a UtilsPlugin with primitive_parsenumber (version 1.3 or later)"
 
@@ -202,6 +210,7 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #printing put: (0 primPrintBase: 10 length: 0 mode: 0) = '0';
 			           at: #floatPrinting put: (1.5 primPrintMode: 1) = '1.5';
 			           at: #numberParsing put: ('1.5' readStream primNextNumberMode: 0 maxExponent: 0) = 1.5;
+			           at: #gcd put: (12 primDigitGcd: 18) = 6;
 			           yourself.
 		PluginsSession := Smalltalk session ].
 	^ Plugins

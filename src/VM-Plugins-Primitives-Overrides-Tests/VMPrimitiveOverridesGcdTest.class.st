@@ -1,0 +1,198 @@
+"
+I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors. My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, and random ones of 30 to 50,000 bits, with and without a common factor; also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
+"
+Class {
+	#name : 'VMPrimitiveOverridesGcdTest',
+	#superclass : 'TestCase',
+	#category : 'VM-Plugins-Primitives-Overrides-Tests',
+	#package : 'VM-Plugins-Primitives-Overrides-Tests'
+}
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesGcdTest >> answerOf: aBlock [
+	"{ #value. the answer. its class } or { #error. the class of the error }"
+
+	^ [
+	  | answer |
+	  answer := aBlock value.
+	  {
+		  #value.
+		  answer.
+		  answer class } ]
+		  on: Error
+		  do: [ :error | {
+				  #error.
+				  error class } ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesGcdTest >> assertGcdOf: x and: y [
+	"x gcd: y answers, with the primitive, what Pharo's code answers"
+
+	self
+		assert: (self answerOf: [ x gcd: y ])
+		equals: (self pharo: [ self answerOf: [ x gcd: y ] ])
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesGcdTest >> fibonacci: n [
+
+	| a b |
+	a := 0.
+	b := 1.
+	n timesRepeat: [ b := a + (a := b) ].
+	^ a
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesGcdTest >> integers [
+	"The integers of the edge cases, both signs"
+
+	| positives |
+	positives := OrderedCollection new.
+	positives addAll: #( 0 1 2 3 6 7 12 18 1000000007 ).
+	positives
+		add: SmallInteger maxVal;
+		add: SmallInteger maxVal - 1;
+		add: SmallInteger maxVal + 1;
+		add: SmallInteger maxVal + 2;
+		add: SmallInteger maxVal // 3 * 2;
+		add: (2 raisedTo: 59);
+		add: (2 raisedTo: 60) * 3;
+		add: (2 raisedTo: 61);
+		add: (2 raisedTo: 62);
+		add: (2 raisedTo: 64) - 1;
+		add: (2 raisedTo: 64);
+		add: (2 raisedTo: 64) + 1;
+		add: (2 raisedTo: 128);
+		add: (2 raisedTo: 128) - 1;
+		add: (2 raisedTo: 200) * 3;
+		add: 30 factorial;
+		add: 50 factorial;
+		add: 100 factorial;
+		add: (self fibonacci: 300);
+		add: (self fibonacci: 301);
+		add: (self fibonacci: 1000).
+	^ positives , (positives collect: [ :each | each negated ]) , { SmallInteger minVal. SmallInteger minVal + 1. SmallInteger minVal - 1 }
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesGcdTest >> pharo: aBlock [
+
+	VMPrimitiveOverrides hidden: true.
+	^ aBlock ensure: [ VMPrimitiveOverrides hidden: false ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesGcdTest >> random: random bits: bits [
+	"A random positive integer of exactly bits bits"
+
+	| x |
+	x := 0.
+	bits + 29 // 30 timesRepeat: [ x := (x bitShift: 30) + (random nextInteger: 1073741824) - 1 ].
+	^ (x bitAnd: (1 bitShift: bits) - 1) bitOr: (1 bitShift: bits - 1)
+]
+
+{ #category : 'running' }
+VMPrimitiveOverridesGcdTest >> setUp [
+
+	super setUp.
+	VMPrimitiveOverrides hidden: false
+]
+
+{ #category : 'running' }
+VMPrimitiveOverridesGcdTest >> tearDown [
+
+	VMPrimitiveOverrides hidden: false.
+	super tearDown
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesGcdTest >> unnormalized [
+	"LargeIntegers that the arithmetic of the image never answers: a zero byte on top, or a value that a SmallInteger holds"
+
+	| five big minVal |
+	five := LargePositiveInteger new: 8.
+	five byteAt: 1 put: 5.
+	big := LargePositiveInteger new: 10.
+	big byteAt: 9 put: 1.
+	minVal := LargeNegativeInteger new: 8.
+	minVal byteAt: 8 put: 16r10.
+	^ {
+		  five.
+		  big.
+		  minVal.
+		  (LargePositiveInteger new: 0) }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testEdgeCases [
+	"Every pair of the edge cases, both orders"
+
+	| integers |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	integers := self integers.
+	integers do: [ :x | integers do: [ :y | self assertGcdOf: x and: y ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testNotIntegers [
+	"Fractions, Floats, nil and unnormalized LargeIntegers: the primitive fails, and Pharo's code answers or signals its error"
+
+	| others large |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	large := { 2 raisedTo: 100. (2 raisedTo: 70) * 3 negated. 100 factorial }.
+	others := { 1 / 3. 2.5. 0.0. (2 raisedTo: 80) / 7. nil } , self unnormalized.
+	large , #( 0 1 6 ) do: [ :x |
+		others do: [ :y |
+			self assertGcdOf: x and: y.
+			self assertGcdOf: y and: x.
+			self assert: (x primDigitGcd: y) isNil ] ].
+	self unnormalized do: [ :x | self unnormalized do: [ :y | self assertGcdOf: x and: y ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testRandom [
+	"Random integers of 30 to 50,000 bits, of both signs, with a common factor and without"
+
+	| random |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	random := Random seed: 20261128.
+	#( 30 61 62 63 64 65 100 127 128 129 200 300 1000 3000 10000 ) do: [ :bits |
+		#( 1 7 30 64 65 300 ) do: [ :factorBits |
+			| g x y |
+			g := self random: random bits: factorBits.
+			x := self random: random bits: bits.
+			y := self random: random bits: bits - (random nextInteger: 10) + 5.
+			self assertGcdOf: x and: y.
+			self assertGcdOf: x * g and: y * g negated.
+			self assertGcdOf: (x * g) negated and: g.
+			self assertGcdOf: x * g and: x * g.
+			self assertGcdOf: (x bitShift: 70) * g and: (y bitShift: 64) * g ] ].
+	2 timesRepeat: [
+		| g |
+		g := self random: random bits: 1000.
+		self assertGcdOf: (self random: random bits: 50000) * g and: (self random: random bits: 49000) * g ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testUsesThePlugin [
+	"The primitive answers normalized Integers: a SmallInteger when the gcd fits, else a LargePositiveInteger"
+
+	| big |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	big := 2 raisedTo: 100.
+	self assert: (big * 3 primDigitGcd: big * 5) equals: big.
+	self assert: (big * 3 primDigitGcd: big * 5) class equals: LargePositiveInteger.
+	self assert: (big * 3 primDigitGcd: big * 5 + 3) equals: 1.
+	self assert: (big * 3 primDigitGcd: 6) equals: 6.
+	self assert: (big * 3 primDigitGcd: 6) class equals: SmallInteger.
+	self assert: ((big + 1) * 7 primDigitGcd: (big + 1) * 5) equals: big + 1.
+	self assert: (big negated primDigitGcd: 0) equals: big.
+	self assert: (SmallInteger minVal primDigitGcd: 0) equals: SmallInteger maxVal + 1.
+	self assert: (SmallInteger minVal primDigitGcd: 0) class equals: LargePositiveInteger.
+	self assert: (0 primDigitGcd: 0) equals: 0.
+	self assert: ((2 raisedTo: 70) negated primDigitGcd: (2 raisedTo: 69) * 3) equals: (2 raisedTo: 69).
+	self assert: (big primDigitGcd: 1 / 2) isNil.
+	self assert: (big primDigitGcd: 2.0) isNil
+]
