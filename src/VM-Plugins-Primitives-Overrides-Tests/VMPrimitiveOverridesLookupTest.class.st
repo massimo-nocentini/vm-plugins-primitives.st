@@ -186,6 +186,28 @@ VMPrimitiveOverridesLookupTest >> testAllImplementorsOf [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testChangedPharoMethods [
+	"A method of Behavior or MethodDictionary that the checks name, replaced after the package was loaded (here by a copy, which runs the same code): the primitives stand no more for Pharo's code, and the overrides answer as Pharo's code does"
+
+	| behaviors |
+	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
+	behaviors := OrderedCollection withAll: { Object. OrderedCollection. Object class }.
+	{ Behavior -> #superclass. Behavior -> #includesSelector:. MethodDictionary -> #scanFor: } do: [ :each |
+		| method |
+		method := each key >> each value.
+		[
+		each key methodDict at: each value put: method copy.
+		(each value == #includesSelector:) ifFalse: [
+			self assert: (VMPrimitiveOverrides primCanUnderstand: #printOn: in: OrderedCollection checks: VMPrimitiveOverrides lookupChecks) isNil ].
+		(each value == #superclass) ifFalse: [
+			self assert: ((VMPrimitiveOverrides primImplementorsOf: #printOn: in: behaviors asArray checks: VMPrimitiveOverrides implementorsChecks)
+					 ifNil: [ true ] ifNotNil: [ :answer | answer allSatisfy: [ :element | element isInteger ] ]) ].
+		self assertCanUnderstand: OrderedCollection selector: #printOn:.
+		self assertImplementorsOf: #printOn: in: behaviors ] ensure: [ each key methodDict at: each value put: method ].
+		self assert: (VMPrimitiveOverrides primCanUnderstand: #printOn: in: OrderedCollection checks: VMPrimitiveOverrides lookupChecks) equals: true ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testCanUnderstandDictionaries [
 	"The rules of the probe: a nil methodDict, another class of dictionary, a key out of its place, a nil value, a full table, a forwarder"
 
@@ -532,6 +554,20 @@ VMPrimitiveOverridesLookupTest >> testLookupChecks [
 				#at:ifPresent:. MethodDictionary. #findElementOrNil:. HashedCollection. #scanFor:. MethodDictionary }.
 	self assert: (self implementorsChecks third collect: [ :each | each isSymbol ifTrue: [ each ] ifFalse: [ each methodClass ] ]) equals: {
 				#includesKey:. Dictionary. #scanFor:. MethodDictionary }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesLookupTest >> testLookupChecksAtStart [
+	"The image may start on another VM: VMPrimitiveOverrides is registered with the SessionManager, and its startUp: sets lookupChecks and implementorsChecks again"
+
+	| expected |
+	self assert: (SessionManager default hasRegistered: #VMPrimitiveOverrides).
+	expected := { VMPrimitiveOverrides lookupChecks. VMPrimitiveOverrides implementorsChecks }.
+	[
+	VMPrimitiveOverrides classPool at: #LookupChecks put: #( #lkJunk ).
+	VMPrimitiveOverrides classPool at: #ImplementorsChecks put: #( #lkJunk ).
+	VMPrimitiveOverrides startUp: true.
+	self assert: { VMPrimitiveOverrides lookupChecks. VMPrimitiveOverrides implementorsChecks } equals: expected ] ensure: [ VMPrimitiveOverrides updateLookup ]
 ]
 
 { #category : 'tests' }
