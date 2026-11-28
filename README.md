@@ -145,18 +145,19 @@ Metacello new
 | 100,000 `asNumber` of Integer printStrings | 60 → 18 | 259 → 43 |
 | `NumberParser` over a text of 100,000 tokens | 101 → 32 | 448 → 99 |
 | `sourceCode` of 35,649 methods (one class in 4), best of 3 | 642 → 294 | 2751 → 795 |
-| dates: 2,000 × `addDays: 1`, `-` of two Dates, `days`, `dayOfWeek`, `monthIndex` (Pharo's methods of dates swapped in and out in one process, median of 3 processes) | 2.9 → 1.1 | 8.6 → 3.7 |
-| dateArith: 20,000 × `addDays:`, `dayOfYear`, `addMonths:`, `monthIndex` | 116 → 22 | 248 → 70 |
-| dateTime: 200,000 × DateAndTime `+` Duration, `hour`, `-`, `days` | 52 → 42 | 187 → 147 |
-| 20,000 `-` of two Dates | 9.8 → 1.5 | 29.5 → 7.2 |
-| 20,000 `-` of a Date and a Month | 10.1 → 1.7 | 28.7 → 7.6 |
-| 5,000 `addMonths:` | 22.4 → 2.3 | 42.8 → 7.2 |
-| 5,000 `addMonths:` of a Date of the year -500 | 24.7 → 6.0 | 39.4 → 14.4 |
-| 20,000 DateAndTime `+` a Date | 2.46 → 1.48 | 8.2 → 5.2 |
-| 10,000 `month` of DateAndTimes that are not at midnight | 4.3 → 1.6 | 12.9 → 3.9 |
-| 10,000 `monthIndex` of Dates (midnights) | 1.86 → 1.83 | 3.8 → 3.8 |
+| dates: 2,000 × `addDays: 1`, `-` of two Dates, `days`, `dayOfWeek`, `monthIndex` (Pharo's methods of dates swapped in and out in one process, median of 3 processes) | 3.2 → 1.2 | 9.7 → 4.0 |
+| dateArith: 20,000 × `addDays:`, `dayOfYear`, `addMonths:`, `monthIndex` | 122 → 24 | 289 → 80 |
+| dateTime: 200,000 × DateAndTime `+` Duration, `hour`, `-`, `days` | 58 → 46 | 218 → 176 |
+| 20,000 `-` of two Dates | 11.6 → 1.5 | 32.0 → 6.8 |
+| 20,000 `-` of a Date and a Month | 11.7 → 1.8 | 30.6 → 8.1 |
+| 5,000 `addMonths:` | 24.4 → 2.7 | 45.6 → 7.5 |
+| 5,000 `addMonths:` of a Date of the year -500 | 24.1 → 6.4 | 40.4 → 14.6 |
+| 20,000 DateAndTime `+` a Date | 2.90 → 1.69 | 8.2 → 5.2 |
+| 10,000 `month` of DateAndTimes that are not at midnight | 5.3 → 2.0 | 15.1 → 4.4 |
+| 10,000 `monthIndex` of Dates (midnights) | 2.07 → 2.00 | 4.60 → 4.49 |
 
-- **The arithmetic of dates** in Pharo 12 and 13, where `DateAndTime>>#-` asks `respondsTo:` too (Cog, then node, for Pharo 12): dates 3.6 → 1.1 and 11.0 → 3.9 ms, dateArith 96 → 63 and 193 → 111 ms (`addMonths:` of Pharo 12 still reads the local offset, 1.2 µs on Cog), dateTime 104 → 45 and 311 → 169 ms. What still runs Pharo's code after a few tests costs what it costs, or less (Pharo's code there sends the other overrides): `addDays:` of days out of its range or counts that are not SmallIntegers (0.86 to 1.01 times Pharo's time, per process), subtractions of Floats, Fractions, ScaledDecimals and LargeIntegers in Pharo 14 and 15 (0.95 to 1.0); in Pharo 12 and 13 these subtractions take 0.4 to 0.8 times Pharo's time, `+` of a Date, a Month, a Fraction or a proxy 0.6 to 0.87 times, and `addMonths:` of LargeInteger counts 0.75 to 0.88 times. The reads of midnights in node vary from one process to another by 5% (Pharo's code and the override alike), around the same time. The printing of Dates is unchanged by these overrides: what makes it faster is the printing of integers above.
+- **The arithmetic of dates** in Pharo 12 and 13, where `DateAndTime>>#-` asks `respondsTo:` too (Cog, then node, for Pharo 12): dates 4.0 → 1.3 and 12.3 → 4.3 ms, dateArith 101 → 64 and 218 → 127 ms (`addMonths:` of Pharo 12 still reads the local offset, 1.2 µs on Cog), dateTime 118 → 49 and 375 → 200 ms. What still runs Pharo's code after a few tests costs what it costs, or less (Pharo's code there sends the other overrides): `addDays:` of days out of its range or counts that are not SmallIntegers (0.82 to 1.0 times Pharo's time, per process), subtractions of Floats, Fractions, ScaledDecimals and LargeIntegers in Pharo 14 and 15 (0.95 to 1.0); in Pharo 12 and 13 these subtractions take 0.4 to 0.8 times Pharo's time, strings 0.95 to 0.97, `+` of a Date, a Month, a Fraction or a proxy 0.6 to 0.87 times, and `addMonths:` of LargeInteger counts 0.75 to 0.88 times. The reads of midnights take 0.96 to 0.99 times Pharo's time on Cog and 0.93 to 0.98 in node. The printing of Dates is unchanged by these overrides: what makes it faster is the printing of integers above.
+- **Subclasses of a user** of Date, DateAndTime or Duration (stock Pharo 12 to 15 has none) are slower than with Pharo's code alone, by the tests that find they are not the classes of the fast paths: as an operand of `-`, asked `respondsTo:` after two comparisons and a quick send, 2 to 4% on Cog and 4 to 7% in node, whatever the subclass defines; the calendar of a DateAndTime of a subclass (`month`, `year`), whose `dayMonthYearDo:` runs Pharo's code after one comparison of its class, 1 to 2%, and 3 to 6% at midnight (Pharo's method with only that comparison in front measures the same, 1.6%). Answering `respondsTo:` for such a subclass, as Pharo's lookup does, takes a look at its class side: it made the subclasses without methods there 2 to 4 times faster, but those with methods there 5 to 12% slower, and was not kept.
 - **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
 - **Updating** an image that has an older version of these packages: Metacello keeps the `BaselineOfVMPluginsPrimitives` that the image has, so packages that only the new baseline names (the packages of dates) are not loaded, and `testOverridesArePresent` fails. Fetch the baseline first with `get`:

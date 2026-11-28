@@ -6,11 +6,16 @@ None of these packages is in an older version of `BaselineOfVMPluginsPrimitives`
 - The switch is the value of the global variable `VMPrimitiveDateOverridesActive`, which the overrides read as `VMPrimitiveDateOverridesActive == true`, without a message: true when `VMPrimitiveOverrides` is not hidden, false while `VMPrimitiveOverrides hidden: true` (which sets it through my `hidden:`), nil after I am removed from the system (my `unload`), and Pharo's code runs unless it is true. My package can therefore be removed and loaded again while the overrides stay: they do not send a message to me, nor any method of my package, until my `initialize` has set the switch again. `active` answers it, for the tests.
 - `Behavior>>#vmPrimitiveInstancesRespondToAsDateAndTime` is the shortcut of `respondsTo: #asDateAndTime` that the subtractions send to the class of their operand: nil (ask `respondsTo:`) for every class but those of Pharo whose answer is known (see `respondsToAsDateAndTime:`), at once (a quick method) for a subclass of Date or DateAndTime, after one comparison for a subclass of the others.
 
+The class-side variable `active` is not used: the version before the global variable kept the switch there, and its method `active` read it; keeping the variable lets an image with that version load this one in place (without it, the class would change shape before its methods, and that `active`, still sent by the overrides, would read a variable that no longer exists, in Pharo 12 and 13).
+
 Unloading these packages removes the methods of Pharo they replaced (Monticello does not put back the method an extension replaced), which Pharo needs: see the README.
 "
 Class {
 	#name : 'VMPrimitiveDateOverrides',
 	#superclass : 'Object',
+	#classInstVars : [
+		'active'
+	],
 	#category : 'VM-Plugins-Primitives-Overrides-Dates-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Dates-Support'
 }
