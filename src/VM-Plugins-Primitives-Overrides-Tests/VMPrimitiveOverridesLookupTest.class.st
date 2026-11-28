@@ -547,7 +547,8 @@ VMPrimitiveOverridesLookupTest >> testChecksOfOtherMethods [
 	checks := self implementorsChecks copy.
 	checks at: 2 put: nil; at: 3 put: (checks third copy at: 2 put: other; yourself).
 	self assert: (VMPrimitiveOverrides primImplementorsOf: #printOn: in: { Object. Object class } from: 1 to: 2 checks: checks) equals: #( 1 ).
-	"a selector of the checks that no dictionary has: the lookup goes past Behavior"
+	"a selector of the checks that no dictionary has: the lookup goes past Behavior (a Symbol in no dictionary may have no hash yet: the primitive would answer nil)"
+	#lkNoSuchSelector basicIdentityHash.
 	checks := self checks copy.
 	checks at: 3 put: (checks third copy at: 1 put: #lkNoSuchSelector; yourself).
 	self assert: (VMPrimitiveOverrides primCanUnderstand: #printString in: OrderedCollection checks: checks) equals: 0
