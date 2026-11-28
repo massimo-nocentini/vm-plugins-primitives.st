@@ -186,16 +186,16 @@ VMPrimitiveOverrides class >> implementorsMinimum [
 VMPrimitiveOverrides class >> implementorsMinimumOfThisVM [
 	"implementorsMinimum on this VM: on Cog, whose sends are cheaper, more behaviors"
 
-	^ Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 8 ]
+	^ Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 12 ]
 ]
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> implementorsOf: aSelector in: behaviors checks: checks [
-	"What behaviors select: [ :class | class includesSelector: aSelector ] thenCollect: [ :class | class >> aSelector ] answers (SystemNavigation>>#allImplementorsOf:), sending the elements the same messages in the same order: through the primitive (OrderedCollection>>#implementorsOf:checks:) when behaviors is an OrderedCollection of at least implementorsMinimum elements whose select:thenCollect: is still the method that OrderedCollection>>#implementorsOf:checks: stands for (implementorsLoop), else by that very expression. ImplementorsMinimum is read once, and nil (never assigned so by updateLookup) is the expression's"
+	"What behaviors select: [ :class | class includesSelector: aSelector ] thenCollect: [ :class | class >> aSelector ] answers (SystemNavigation>>#allImplementorsOf:), sending the elements the same messages in the same order: through the primitive (OrderedCollection>>#implementorsOf:checks:) when behaviors is an OrderedCollection of at least implementorsMinimum elements whose select:thenCollect: is still the method that OrderedCollection>>#implementorsOf:checks: stands for (implementorsLoop: the one in OrderedCollection's own dictionary, which the lookup from that class finds first), else by that very expression. ImplementorsMinimum is read once, and nil (never assigned so by updateLookup) is the expression's"
 
 	(behaviors class == OrderedCollection and: [
 		 behaviors size >= (ImplementorsMinimum ifNil: [ SmallInteger maxVal ]) and: [
-			 (OrderedCollection lookupSelector: #select:thenCollect:) == ImplementorsLoop ] ]) ifTrue: [
+			 (OrderedCollection methodDict at: #select:thenCollect: ifAbsent: nil) == ImplementorsLoop ] ]) ifTrue: [
 		^ behaviors implementorsOf: aSelector checks: checks ].
 	^ behaviors
 		  select: [ :class | class includesSelector: aSelector ]
@@ -204,7 +204,7 @@ VMPrimitiveOverrides class >> implementorsOf: aSelector in: behaviors checks: ch
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> implementorsLoop [
-	"The method that OrderedCollection>>#implementorsOf:checks: stands for: OrderedCollection>>#select:thenCollect: as resetLookup found it. When the lookup of select:thenCollect: from OrderedCollection finds another method (changed, recompiled or instrumented), implementorsOf:in:checks: sends it, as Pharo's code does"
+	"The method that OrderedCollection>>#implementorsOf:checks: stands for: OrderedCollection>>#select:thenCollect: as resetLookup found it. When OrderedCollection's dictionary has another method for select:thenCollect: (changed, recompiled or instrumented), or none, implementorsOf:in:checks: sends select:thenCollect:, as Pharo's code does"
 
 	^ ImplementorsLoop
 ]
@@ -285,7 +285,7 @@ VMPrimitiveOverrides class >> resetLookup [
 
 	| selectors |
 	LookupMethods := self currentLookupMethods.
-	ImplementorsLoop := OrderedCollection lookupSelector: #select:thenCollect:.
+	ImplementorsLoop := OrderedCollection compiledMethodAt: #select:thenCollect: ifAbsent: nil.
 	selectors := IdentitySet new.
 	LookupMethods do: [ :checks |
 		checks ifNotNil: [ (checks last: 3) do: [ :pairs | pairs pairsDo: [ :selector :method | selectors add: selector ] ] ] ].

@@ -853,7 +853,7 @@ VMPrimitiveOverridesLookupTest >> testImplementorsOfSmallEnvironments [
 	"allImplementorsOf: sends allBehaviors once, and below implementorsMinimum behaviors it runs Pharo's expression (the fixed cost of a call of the primitive is more than its sends), with the same answers"
 
 	| environment class navigation count behaviors |
-	self assert: VMPrimitiveOverrides implementorsMinimum equals: (Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 8 ]).
+	self assert: VMPrimitiveOverrides implementorsMinimum equals: (Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 12 ]).
 	count := 0.
 	behaviors := OrderedCollection new.
 	class := Object newAnonymousSubclass.
@@ -864,7 +864,7 @@ VMPrimitiveOverridesLookupTest >> testImplementorsOfSmallEnvironments [
 	Smalltalk globals at: #VMPrimitiveOverridesLookupTestHolder put: [
 		count := count + 1.
 		behaviors copy ].
-	{ 4. 7. 8. 9. 47. 48. 49. 100 } do: [ :size |
+	{ 4. 7. 8. 9. 11. 12. 13. 47. 48. 49. 100 } do: [ :size |
 		behaviors := (SystemNavigation default allBehaviors first: size) asOrderedCollection.
 		#( #printOn: #new #lkNoSuchSelector ) do: [ :selector |
 			| answer |
