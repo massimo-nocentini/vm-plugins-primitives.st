@@ -192,7 +192,7 @@ VMPrimitiveOverrides class >> pharo12ChunkNextSource [
 
 { #category : 'sources' }
 VMPrimitiveOverrides class >> readStreamOf: aSourcesManager files: files queue: queue atFileIndex: index atPosition: position ifPresent: presentBlock ifAbsent: absentBlock [
-	"What readStreamAtFileIndex:atPosition:ifPresent:ifAbsent: of aSourcesManager (a SourceFileArray in Pharo 12 and 13, a FilesSourcesManager in Pharo 14 and later) answers, files and queue being its instance variables files and readOnlyQueue: Pharo's steps, in Pharo's order, but one. The buffer of the read-only stream is kept instead of discarded before the stream moves to position (SourceFile>>#keepBufferFor:). When position lies outside the buffer, ZnBufferedReadStream>>#position: discards it, as before. When it lies inside, the buffer holds the bytes that the file had there when the buffer was filled: the sources managers never write the .sources file, and write the .changes file only at its end (SourceFile>>#setToEnd before each write, the writer's buffer flushed whole), so those bytes are still the file's. The file stream under the buffer is then set again to its own position, so that it forgets an end of the file met before (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek): reads past the end of the buffer then see what was appended since. A condensed or moved file is a new file, and SourceFileArray>>#ensureOpen (FilesSourcesManager>>#closeSourceFiles) closes the read-only copies of the old one"
+	"What readStreamAtFileIndex:atPosition:ifPresent:ifAbsent: of aSourcesManager (a SourceFileArray in Pharo 12 and 13, a FilesSourcesManager in Pharo 14 and later) answers, files and queue being its instance variables files and readOnlyQueue: Pharo's steps, in Pharo's order, but one. The buffer of the read-only stream is kept, when position lies in it, instead of discarded before the stream moves to position (SourceFile>>#positionKeepingBuffer:, which does both). When position lies outside it, the buffer is discarded, as before. When it lies inside, the buffer holds the bytes that the file had there when the buffer was filled: the sources managers never write the .sources file, and write the .changes file only at its end (SourceFile>>#setToEnd before each write, the writer's buffer flushed whole), so those bytes are still the file's. The file stream under the buffer is then set again to its own position, so that it forgets an end of the file met before (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek): reads past the end of the buffer then see what was appended since. A condensed or moved file is a new file, and SourceFileArray>>#ensureOpen (FilesSourcesManager>>#closeSourceFiles) closes the read-only copies of the old one"
 
 	| rofa stream file result |
 	rofa := queue nextOrNil ifNil: [ aSourcesManager createReadOnlyFiles ].
@@ -205,8 +205,7 @@ VMPrimitiveOverrides class >> readStreamOf: aSourcesManager files: files queue: 
 		^ absentBlock value ].
 	"the writer's buffer flushed when it holds bytes at position or after it"
 	file ensureWrittenPosition: position.
-	stream keepBufferFor: position.
-	stream position: position.
+	stream positionKeepingBuffer: position.
 	result := presentBlock value: stream.
 	aSourcesManager finishedReading: rofa from: queue.
 	^ result

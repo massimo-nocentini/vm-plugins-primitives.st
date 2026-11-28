@@ -1,15 +1,30 @@
 "
-I am a ReadStream that counts the times it is sent `position:`: the seeks that a `ZnBufferedReadStream` on me makes (`VMPrimitiveOverridesSourcesTest>>#testKeepBufferSeeksOnlyInTheBuffer`).
+I am a ReadStream that counts the times it is sent `position` and `position:`: the ftells and the seeks that a `ZnBufferedReadStream` on me makes (`VMPrimitiveOverridesSourcesTest>>#testPositionKeepingBuffer`).
 "
 Class {
 	#name : 'VMPrimitiveOverridesCountingReadStream',
 	#superclass : 'ReadStream',
 	#instVars : [
-		'seeks'
+		'seeks',
+		'ftells'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Tests',
 	#package : 'VM-Plugins-Primitives-Overrides-Tests'
 }
+
+{ #category : 'accessing' }
+VMPrimitiveOverridesCountingReadStream >> ftells [
+	"How many times I was sent position"
+
+	^ ftells ifNil: [ 0 ]
+]
+
+{ #category : 'positioning' }
+VMPrimitiveOverridesCountingReadStream >> position [
+
+	ftells := self ftells + 1.
+	^ super position
+]
 
 { #category : 'testing' }
 VMPrimitiveOverridesCountingReadStream >> isBinary [

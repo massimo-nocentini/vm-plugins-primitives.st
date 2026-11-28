@@ -1,11 +1,13 @@
 Extension { #name : 'SourceFile' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
-SourceFile >> keepBufferFor: aPosition [
-	"Sent instead of #discardBuffer before my stream moves to aPosition (VMPrimitiveOverrides class>>#readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:): when my stream reads through a ZnBufferedReadStream, its buffer is kept, and the stream under it is set again to its own position when aPosition lies in the buffer (ZnBufferedReadStream>>#keepBufferFor:); else the buffer is discarded"
+SourceFile >> positionKeepingBuffer: aPosition [
+	"Sent instead of #discardBuffer and #position: (VMPrimitiveOverrides class>>#readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:): when my stream is a ZnCharacterReadStream reading through a ZnBufferedReadStream, its buffer is kept when aPosition lies in it (ZnEncodedReadStream>>#positionKeepingBuffer:); else the buffer is discarded and my stream moved, as Pharo does"
 
-	stream wrappedStream class == ZnBufferedReadStream ifFalse: [ ^ self discardBuffer ].
-	stream wrappedStream keepBufferFor: aPosition
+	(stream class == ZnCharacterReadStream and: [ stream wrappedStream class == ZnBufferedReadStream ]) ifFalse: [
+		self discardBuffer.
+		^ self position: aPosition ].
+	stream positionKeepingBuffer: aPosition
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }

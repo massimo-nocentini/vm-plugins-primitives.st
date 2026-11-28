@@ -1,12 +1,19 @@
 Extension { #name : 'ZnBufferedReadStream' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
-ZnBufferedReadStream >> keepBufferFor: aPosition [
-	"Sent in place of #discardBuffer before I move to aPosition (SourceFile>>#keepBufferFor:). When aPosition lies in my buffer, as #position: tests it, #position: keeps my buffer, and the stream under me is set again here to its own position: a file stream then forgets an end of the file it may have met (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek, even after the file has grown) and what it read ahead, so that reads past the end of my buffer see the bytes appended to the file since. When aPosition lies outside it, #position: discards my buffer and sets the stream under me to aPosition, which does the same, so nothing is done here"
+ZnBufferedReadStream >> positionKeepingBuffer: aPosition [
+	"What #position: does (the same test of my buffer, the same position), sent in place of #discardBuffer and #position: (ZnEncodedReadStream>>#positionKeepingBuffer:). When aPosition lies in my buffer, it is kept, and the stream under me is set again to its own position: a file stream then forgets an end of the file it may have met (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek, even after the file has grown) and what it read ahead, so that reads past the end of my buffer see the bytes appended to the file since. Else my buffer is discarded and the stream under me set to aPosition, as #position: does. One ftell and one seek either way, as Pharo's #discardBuffer and #position:"
 
-	| bufferEnd |
+	| bufferEnd bufferStart |
 	bufferEnd := stream position.
-	(aPosition between: bufferEnd - limit and: bufferEnd) ifTrue: [ stream position: bufferEnd ]
+	bufferStart := bufferEnd - limit.
+	(aPosition between: bufferStart and: bufferEnd)
+		ifTrue: [
+			stream position: bufferEnd.
+			position := aPosition - bufferStart + 1 ]
+		ifFalse: [
+			self discardBuffer.
+			stream position: aPosition ]
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }

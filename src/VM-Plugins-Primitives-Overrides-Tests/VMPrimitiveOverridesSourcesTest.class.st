@@ -309,27 +309,47 @@ VMPrimitiveOverridesSourcesTest >> testEndOfTheFile [
 ]
 
 { #category : 'tests' }
-VMPrimitiveOverridesSourcesTest >> testKeepBufferSeeksOnlyInTheBuffer [
-	"Before a read, the stream under the buffer is set again to its own position only when the read starts in the buffer (as ZnBufferedReadStream>>#position: tests it), where #position: does not seek: outside it, #position: seeks anyway, and the stream under the buffer moves only once"
+VMPrimitiveOverridesSourcesTest >> testPositionKeepingBuffer [
+	"ZnBufferedReadStream>>#positionKeepingBuffer: moves where #position: moves, with one ftell and one seek, as Pharo's #discardBuffer and #position: (no more): it keeps the buffer when the position lies in it, as #position: tests it, and then sets the stream under it again to its own position; else it discards it and seeks there. ZnEncodedReadStream>>#positionKeepingBuffer: then answers as #position: does: back to the beginning of a code point, nothing peeked"
 
-	| bytes |
+	| bytes text |
 	bytes := ((1 to: 100) collect: [ :each | each \\ 256 ]) asByteArray.
 	#( 0 10 37 ) do: [ :start |
-		(start - 2 to: start + 16 + 2) do: [ :target |
-			| counting buffered seeks inside |
+		(start - 2 max: 0) to: start + 16 + 2 do: [ :target |
+			| counting buffered ftells seeks inside |
 			counting := VMPrimitiveOverridesCountingReadStream on: bytes.
 			buffered := (ZnBufferedReadStream on: counting) sizeBuffer: 16; yourself.
 			buffered position: start; next.
+			ftells := counting ftells.
 			seeks := counting seeks.
 			inside := target between: start and: start + 16.
-			buffered keepBufferFor: target.
-			self assert: counting seeks - seeks equals: (inside ifTrue: [ 1 ] ifFalse: [ 0 ]).
-			self assert: counting position equals: start + 16.
-			target >= 0 ifTrue: [
-				buffered position: target.
-				self assert: counting seeks - seeks equals: 1.
-				self assert: buffered position equals: target.
-				self assert: buffered upToEnd equals: (bytes copyFrom: (target + 1 min: bytes size + 1) to: bytes size) ] ] ]
+			buffered positionKeepingBuffer: target.
+			self assert: counting ftells - ftells equals: 1.
+			self assert: counting seeks - seeks equals: 1.
+			self assert: counting position equals: (inside ifTrue: [ start + 16 ] ifFalse: [ target ]).
+			self assert: (buffered instVarNamed: #limit) equals: (inside ifTrue: [ 16 ] ifFalse: [ 0 ]).
+			self assert: buffered position equals: target.
+			self assert: buffered upToEnd equals: (bytes copyFrom: target + 1 to: bytes size) ] ].
+	text := self bytesOf: { 'ab'. 'é'. 'cd'. (String with: (Character value: 16r20AC)). 'e!f'. (String with: (Character value: 16r1F600)). 'gh' }.
+	0 to: text size do: [ :target |
+		#( 0 3 5 ) do: [ :read |
+			| answers |
+			answers := #( true false ) collect: [ :keeping |
+				           | characters |
+				           characters := ZnCharacterReadStream
+					                         on: ((ZnBufferedReadStream on: text readStream) sizeBuffer: 8; yourself)
+					                         encoding: 'utf8'.
+				           characters next: read; peek.
+				           keeping
+					           ifTrue: [ characters positionKeepingBuffer: target ]
+					           ifFalse: [
+						           characters wrappedStream discardBuffer.
+						           characters position: target ].
+				           {
+					           characters position.
+					           characters upToEnd.
+					           characters position } ].
+			self assert: answers first equals: answers last ] ]
 ]
 
 { #category : 'tests' }
