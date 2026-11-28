@@ -224,9 +224,14 @@ VMPrimitiveOverridesTest >> testOverridesArePresent [
 	#( #( SequenceableCollection sort ) #( SequenceableCollection sorted ) #( OrderedCollection sort ) #( SortedCollection reSort )
 	   #( ZnBase64Encoder encode: ) #( ZnBase64Encoder decode: ) #( MD5 initialize ) #( SmallInteger printStringBase:nDigits: ) #( SmallInteger printStringBase: )
 	   #( SmallInteger printOn:base:length:padded: )
-	   #( MatrixTransform2x3 isPureTranslation ) ) do: [ :each |
+	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
+	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
+	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: ) ) do: [ :each |
+		| class |
+		class := Smalltalk globals at: each first asString substrings first asSymbol.
+		(each first asString endsWith: ' class') ifTrue: [ class := class class ].
 		self
-			assert: ((Smalltalk globals at: each first) >> each second) package name
+			assert: (class >> each second) package name
 			equals: 'VM-Plugins-Primitives-Overrides' ].
 	"the methods that the overrides send instead of Pharo's code are Pharo's"
 	self assert: (Array lookupSelector: #sorted:) methodClass equals: SequenceableCollection.
@@ -290,6 +295,25 @@ VMPrimitiveOverridesTest >> testPrinting [
 	self assert: [ (1 to: 20) asArray printString ] isPharos: 'an Array'.
 	self assert: 1234 printString class equals: ByteString.
 	self assert: (Array with: 3 with: 4) printString equals: '#(3 4)'
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesTest >> testZip [
+	"gzip and zlib round trips, CRC-32 and Adler-32 of known values, through the ZipPlugin when the VM has it, else through Pharo's code"
+
+	| bytes |
+	self assert: (CRC update: 16rFFFFFFFF from: 1 to: 9 in: '123456789' asByteArray) equals: (16rCBF43926 bitXor: 16rFFFFFFFF).
+	self assert: (Adler32 update: 1 from: 1 to: 9 in: 'Wikipedia' asByteArray) equals: 16r11E60398.
+	self assert: (CRC update: 7 from: 1 to: 0 in: #[]) equals: 7.
+	#( 0 1 100 70000 ) do: [ :n |
+		bytes := (ByteArray new: n) collect: [ :each | (random next * 4) floor + 65 ].
+		self assert: (GZipReadStream on: ((GZipWriteStream on: (ByteArray new: 100) writeStream) in: [ :out |
+			out nextPutAll: bytes; close. out encodedStream contents ])) upToEnd asByteArray equals: bytes.
+		self assert: (ZLibReadStream on: ((ZLibWriteStream on: (ByteArray new: 100) writeStream) in: [ :out |
+			out nextPutAll: bytes; close. out encodedStream contents ])) upToEnd asByteArray equals: bytes ].
+	self
+		should: [ (GZipReadStream on: #[ 31 139 8 0 0 0 0 0 0 3 255 255 255 255 255 255 ]) upToEnd ]
+		raise: Error
 ]
 
 { #category : 'tests' }

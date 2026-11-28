@@ -88,7 +88,7 @@ CairoPlugin counters.			"the cairo calls made by the plugin, by function"
 
 ## Overrides
 
-The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces eleven methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
+The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces seventeen methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
 
 The group loads `VM-Plugins-Primitives-Overrides-Support` first: `VMPrimitiveOverrides` and the new methods that the overrides send. Each override then works as soon as it is compiled, which matters because the compiler itself prints integers and sorts.
 
@@ -106,6 +106,7 @@ Metacello new
 | `ZnBase64Encoder>>#encode:`, `#decode:` | Encoding and decoding go through the SimdUTFPlugin when the configuration and the input are ones SimdUTF answers exactly as Zinc does (this covers `base64Encoded` and `base64Decoded`). |
 | `MD5>>#initialize` | Copies its literal state. Pharo's literal is read-only and shared, and with an MD5Plugin every hash fails. |
 | `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printPaddedWith:to:` and the printing of LargeIntegers), `#printStringBase:nDigits:` | The UtilsPlugin writes the characters (`primitive_printinteger`, version 1.2 of the plugin). Without it, Pharo's code runs; there, `printStringBase:nDigits:` stores the digits with `at:put:`, because Pharo's `byteAt:put:` of a Character fails its primitive for every digit. |
+| `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:`, `ZipEncoder>>#privateSendBlock:with:with:with:` | Each names its primitive of the ZipPlugin again, before Pharo's own code (gzip, zlib, zip archives, PNG, `.mcz`). Pharo 12 to 14 have these pragmas already, and their methods are the same. Pharo 15 removed the pragmas and the method of `ZipWriteStream`, whose override sends `super`. The plugin is built into pharo-vm's WebAssembly VMs, and natively only with `FEATURE_PLUGIN_ZIP=ON`. |
 | `MatrixTransform2x3>>#isPureTranslation` | Its Smalltalk code compares the cells that the Matrix2x3Plugin compares. Pharo's swaps `a21` and `a22`, so without the plugin even the identity is not a translation. |
 
 - **The same answers.** Each override runs Pharo's code, unchanged, when the VM has no such plugin, when the primitive fails, or when the input is one the primitive might answer differently. In those cases you get Pharo's own result or error.
@@ -128,6 +129,7 @@ Metacello new
 | 100,000 `printStringBase: 16` | 28 → 11 | 127 → 23 |
 | 100,000 `printStringBase: 10 nDigits: 8` (stock Pharo → the override) | 48 → 13 | 166 → 27 |
 
+- **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
 - **Unloading** the package removes the methods it replaced. Load Pharo's packages again to get them back.
 
