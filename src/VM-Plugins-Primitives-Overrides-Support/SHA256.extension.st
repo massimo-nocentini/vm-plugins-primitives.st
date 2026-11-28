@@ -2,7 +2,7 @@ Extension { #name : 'SHA256' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 SHA256 >> hashReadStreamByPrimitive: aStream [
-	"The digest that Pharo's SHA256>>#hashStream: answers for aStream, when I am exactly a SHA256, aStream exactly a ReadStream on a ByteArray or a ByteString, not at its end, and the UtilsPlugin (version 1.4) hashes its blocks: the whole blocks before the last one in one call, from the collection, then the last 1 to 64 bytes as Pharo's loop hashes them, padded by processFinalBuffer:bitLength:. aStream is left at its end and my registers hold the final hash values, totals nil, as Pharo's code leaves them. nil, aStream unchanged, otherwise (Pharo's code must hash it then)"
+	"The digest that Pharo's SHA256>>#hashStream: answers for aStream, when I am exactly a SHA256, aStream exactly a ReadStream on a ByteArray or a ByteString, not at its end, its position and readLimit SmallIntegers, and the UtilsPlugin (version 1.4) hashes its blocks: the whole blocks before the last one in one call, from the collection, then the last 1 to 64 bytes as Pharo's loop hashes them, padded by processFinalBuffer:bitLength:. aStream is left at its end and my registers hold the final hash values, totals nil, as Pharo's code leaves them. nil, aStream unchanged, otherwise (Pharo's code must hash it then)"
 
 	| bytes start stop blocks last final |
 	(self class == SHA256 and: [ aStream class == ReadStream and: [ VMPrimitiveOverrides usesSHA256 ] ]) ifFalse: [ ^ nil ].
@@ -10,7 +10,8 @@ SHA256 >> hashReadStreamByPrimitive: aStream [
 	(bytes class == ByteArray or: [ bytes class == ByteString ]) ifFalse: [ ^ nil ].
 	start := aStream position + 1.
 	stop := aStream readLimitForOverrides.
-	(start <= stop and: [ stop <= bytes size ]) ifFalse: [ ^ nil ].
+	"a Float or ScaledDecimal readLimit (ReadStream on:from:to: keeps it as it is) is read by Pharo's loop, whose min: 64 answers Integers, but is no size of a ByteArray"
+	(start class == SmallInteger and: [ stop class == SmallInteger and: [ start <= stop and: [ stop <= bytes size ] ] ]) ifFalse: [ ^ nil ].
 	"Pharo's loop hashes a block of 64 bytes on its own only when bytes follow it: the last block, whole or not, is the final buffer"
 	blocks := stop - start // 64.
 	last := start + (64 * blocks).
@@ -33,7 +34,7 @@ SHA256 >> hashReadStreamByPrimitive: aStream [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 SHA256 >> processBlockByPrimitive: aByteArray [
-	"Whether the UtilsPlugin (version 1.4) has hashed aByteArray, a block of 64 bytes, into my registers, as Pharo's SHA256>>#processBuffer: does (totals nil): only when I am exactly a SHA256, aByteArray exactly a ByteArray of 64, and my registers ThirtyTwoBitRegisters; false, having changed nothing, otherwise"
+	"Whether the UtilsPlugin (version 1.4) has hashed aByteArray, a block of 64 bytes, into my registers, as Pharo's SHA256>>#processBuffer: does (totals nil): only when I am exactly a SHA256, aByteArray exactly a ByteArray of 64, and my registers 8 distinct ThirtyTwoBitRegisters whose halves are SmallIntegers in 0..16rFFFF (as Pharo's code makes them: a register shared by two of my variables takes both sums, and halves out of range are computed otherwise by Pharo's rounds); false, having changed nothing, otherwise"
 
 	| registers state |
 	(self class == SHA256 and: [ aByteArray class == ByteArray and: [ aByteArray size = 64 and: [ VMPrimitiveOverrides usesSHA256 ] ] ]) ifFalse: [ ^ false ].
@@ -46,9 +47,17 @@ SHA256 >> processBlockByPrimitive: aByteArray [
 		             totalF.
 		             totalG.
 		             totalH }.
-	(registers allSatisfy: [ :each | each class == ThirtyTwoBitRegister ]) ifFalse: [ ^ false ].
 	state := WordArray new: 8.
-	1 to: 8 do: [ :i | state at: i put: (registers at: i) asInteger ].
+	1 to: 8 do: [ :i |
+		| register hi low |
+		register := registers at: i.
+		register class == ThirtyTwoBitRegister ifFalse: [ ^ false ].
+		hi := register hi.
+		low := register low.
+		"both in 0..16rFFFF exactly when their bitOr: is"
+		(hi class == SmallInteger and: [ low class == SmallInteger and: [ (hi bitOr: low) >= 0 and: [ (hi bitOr: low) <= 16rFFFF ] ] ]) ifFalse: [ ^ false ].
+		1 to: i - 1 do: [ :j | (registers at: j) == register ifTrue: [ ^ false ] ].
+		state at: i put: (hi bitShift: 16) + low ].
 	(VMPrimitiveOverrides primSHA256: state bytes: aByteArray from: 1 to: 64) ifNil: [ ^ false ].
 	totals := nil.
 	1 to: 8 do: [ :i | (registers at: i) load: (state at: i) ].

@@ -1,5 +1,5 @@
 "
-I check the overrides of `SHA256>>#hashStream:` and `#processBuffer:`: their digests, the positions they leave the streams at and the state they leave in the SHA256 (its registers and `totals`) are those of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`, on random messages of 0 to 1,100 bytes hashed in 9 ways (messages, ReadStreams on ByteArrays and ByteStrings, ranges and advanced positions of them, read-only collections, and streams that Pharo's loop reads block by block), and on NIST's vectors of SHA-256, RFC 4231's of HMAC-SHA256 and messages of megabytes, whose digests were computed by Python's hashlib. Without a UtilsPlugin of version 1.4 the comparisons skip; the vectors then check Pharo's code.
+I check the overrides of `SHA256>>#hashStream:` and `#processBuffer:`: their digests, the positions they leave the streams at and the state they leave in the SHA256 (its registers and `totals`) are those of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`, on random messages of 0 to 1,100 bytes hashed in 9 ways (messages, ReadStreams on ByteArrays and ByteStrings, ranges and advanced positions of them, read-only collections, and streams that Pharo's loop reads block by block), on streams whose bounds are Floats or ScaledDecimals and SHA256s whose registers Pharo's code does not make, and on NIST's vectors of SHA-256, RFC 4231's of HMAC-SHA256 and messages of megabytes, whose digests were computed by Python's hashlib. Without a UtilsPlugin of version 1.4 the comparisons skip; the vectors then check Pharo's code.
 "
 Class {
 	#name : 'VMPrimitiveOverridesSHA256Test',
@@ -93,10 +93,50 @@ VMPrimitiveOverridesSHA256Test >> testErrorsAreThoseOfPharo [
 		[ :sha :keep | sha hashStream: (keep value: 'a€b' readStream) ].
 		[ :sha :keep | sha hashStream: (keep value: (String new: 150 withAll: $é) asWideString readStream) ].
 		[ :sha :keep | sha hashStream: (keep value: #abcdefg readStream) ].
+		"on:from:to: keeps a readLimit that is a Float or a ScaledDecimal, which Pharo's loop reads (min: 64 answers Integers)"
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray from: 1 to: 128.0)) ].
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray from: 1 to: 192.0)) ].
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray from: 1 to: 64.0)) ].
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray from: 1 to: 70.0)) ].
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray from: 1 to: 199.5)) ].
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray from: 1 to: 128s2)) ].
+		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (String new: 200 withAll: $q) from: 1 to: 128.0)) ].
+		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) position: 64.0; yourself)) ].
+		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) position: 3.0; yourself)) ].
 		[ :sha :keep | sha hashMessage: nil ].
 		[ :sha :keep | sha hashMessage: 'déjà' ].
 		[ :sha :keep | sha hashMessage: 'déjà €' ] } do: [ :each |
 		self assert: (self outcomeOf: each) equals: (self pharo: [ self outcomeOf: each ]) ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSHA256Test >> testForeignRegisters [
+	"Registers that Pharo's code does not make (halves out of 0..16rFFFF, one register in two variables) are left to Pharo's code, which computes them otherwise than SHA-256"
+
+	| block cases |
+	self skipWithoutPlugin.
+	block := self bytes: 64.
+	cases := {
+		[ :sha | (sha instVarNamed: #totalD) byte1: 300 byte2: 300 byte3: 1 byte4: 1 ].
+		[ :sha | (sha instVarNamed: #totalA) byte1: 0 byte2: 0 byte3: 300 byte4: 1 ].
+		[ :sha | (sha instVarNamed: #totalH) byte1: 255 byte2: 255 byte3: 255 byte4: 256 ].
+		[ :sha | (sha instVarNamed: #totalC) byte1: 0 byte2: 0 byte3: -1 byte4: 0 ].
+		[ :sha | (sha instVarNamed: #totalE) byte1: -1 byte2: 0 byte3: 0 byte4: 0 ].
+		[ :sha | sha instVarNamed: #totalB put: (sha instVarNamed: #totalA) ].
+		[ :sha | sha instVarNamed: #totalH put: (sha instVarNamed: #totalA) ].
+		[ :sha | sha instVarNamed: #totalG put: (sha instVarNamed: #totalF) ].
+		"a copy is another register: the primitive hashes it"
+		[ :sha | sha instVarNamed: #totalB put: (sha instVarNamed: #totalA) copy ].
+		[ :sha | (sha instVarNamed: #totalB) byte1: 255 byte2: 255 byte3: 255 byte4: 255 ] }.
+	cases do: [ :each |
+		| outcome |
+		outcome := [ :sha :keep |
+		           sha initializeTotals.
+		           each value: sha.
+		           sha processBuffer: block copy.
+		           sha processBuffer: block reversed.
+		           sha finalHash ].
+		self assert: (self outcomeOf: outcome) equals: (self pharo: [ self outcomeOf: outcome ]) ]
 ]
 
 { #category : 'tests' }
@@ -214,6 +254,8 @@ VMPrimitiveOverridesSHA256Test >> testPrimitive [
 		{ h0 copy. block. 1.0. 64 }.
 		{ h0 copy. block. 1. 2 raisedTo: 70 }.
 		{ h0 copy. block asArray. 1. 64 }.
+		"a CompiledMethod is bytes for the VM's isBytes, but its first indexable field is NULL"
+		{ h0 copy. SHA256 >> #processBuffer:. 1. 64 }.
 		{ h0 copy. WordArray new: 16. 1. 64 }.
 		{ h0 copy. nil. 1. 64 }.
 		{ h0 copy. 3. 1. 64 }.
