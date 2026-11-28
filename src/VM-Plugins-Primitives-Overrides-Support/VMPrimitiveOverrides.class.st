@@ -11,11 +11,12 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `ChunkReadStream>>#next` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`) and `#basicNextChunk` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` of `SourceFileArray` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`) and of `FilesSourcesManager` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`), behind `sourceCode` and `timeStamp`, keep the buffer of the read-only copy of the sources instead of discarding it before every read (`readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:`), and `SourceFile>>#getPreambleAt:`, behind `timeStamp`, looks for the `$!` in the buffer instead of refilling it at every byte it moves back (`SourceFile>>#preambleFromBufferAt:`): no primitive, the same answers;
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
-- `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`.
+- `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
+- the arithmetic of dates (`Timespan>>#-`, `Date>>#addDays:`, `#addMonths:`, `DateAndTime>>#+`, `#dayMonthYearDo:` and, in Pharo 12 and 13, `DateAndTime>>#-`) is overridden by the packages `VM-Plugins-Primitives-Overrides-Dates` and those of its versions, with `VMPrimitiveDateOverrides`, which need no plugin and none of my methods but `hidden`, so that loading an older version of these packages leaves them as they are.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
-- `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
+- `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default, for the dates too (`VMPrimitiveDateOverrides class>>#hidden:`).
 - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), and one with the printing of Floats and the reading of numbers (1.3) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
 
 Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back.
@@ -221,9 +222,10 @@ VMPrimitiveOverrides class >> hidden [
 
 { #category : 'switch' }
 VMPrimitiveOverrides class >> hidden: aBoolean [
-	"true: every override runs Pharo's code, as on a VM without the plugins"
+	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates read their own copy of the switch, the global variable VMPrimitiveDateOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: when their package VM-Plugins-Primitives-Overrides-Dates-Support is loaded"
 
-	Hidden := aBoolean
+	Hidden := aBoolean.
+	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ]
 ]
 
 { #category : 'class initialization' }
