@@ -11,6 +11,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `ChunkReadStream>>#next` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`) and `#basicNextChunk` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` of `SourceFileArray` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`) and of `FilesSourcesManager` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`), behind `sourceCode` and `timeStamp`, keep the buffer of the read-only copy of the sources instead of discarding it before every read (`readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:`), and `SourceFile>>#getPreambleAt:`, behind `timeStamp`, looks for the `$!` in the buffer instead of refilling it at every byte it moves back (`SourceFile>>#preambleFromBufferAt:`): no primitive, the same answers;
 - `SHA256>>#hashStream:` (behind `SHA256 hashMessage:` and `HMAC`) and `#processBuffer:` let `primitive_sha256` of the `UtilsPlugin` (version 1.4) hash the blocks: those of a `ReadStream` on a ByteArray or a ByteString in one call, from its collection, the others one by one; the padding stays Pharo's (`processFinalBuffer:bitLength:`);
+- `Behavior>>#canUnderstand:` (behind `respondsTo:`) and the selection of `SystemNavigation>>#allImplementorsOf:` read the method dictionaries with `primitive_canunderstand` and `primitive_implementors` of the `UtilsPlugin` (version 1.4), as Pharo's code reads them (`methodDict`, `includesKey:`, `at:ifPresent:`, `scanFor:`). They read a behavior's slots `superclass` and `methodDict` only when the VM's lookup of the messages that Pharo's code sends to it (`classAndMethodFor:do:ifAbsent:`, `withAllSuperclassesDo:`, `superclass`, `compiledMethodAt:ifPresent:`, `methodDict`; `includesSelector:`, `methodDict`, `>>`, `compiledMethodAt:`) from its class reaches the methods `Behavior` had when the package was loaded, the lookup of the messages sent to the dictionaries from `MethodDictionary` reaches those it had, and the lookup of `basicIdentityHash` from the selector's class reaches `ProtoObject`'s (`lookupChecks`, `implementorsChecks`, `resetLookup`; dropped when those methods change: `verifyLookup`, `lookupFailed:`). `allImplementorsOf:` runs the loop of `select:thenCollect:` (`OrderedCollection>>#implementorsOf:checks:`): the behaviors that the primitive does not read are sent `includesSelector:` in their turn, and the primitive goes on after them; below `implementorsMinimum` behaviors, or when `OrderedCollection>>#select:thenCollect:` is no longer the method found at the load (`implementorsLoop`), Pharo's expression runs; a behavior for which the primitive of `canUnderstand:` answers 1 (a class side that overrides one of those messages) runs Pharo's code at its next calls without the primitive (`lookupFallback`);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
 - `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
@@ -19,7 +20,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default, for the dates too (`VMPrimitiveDateOverrides class>>#hidden:`).
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing`, `hasSHA256` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), one with the blocks of SHA-256 (1.4), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing`, `hasSHA256`, `hasLookup` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), one with the blocks of SHA-256 and the lookups in method dictionaries (1.4), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`; `canUnderstand:` calls its primitive only when `lookupChecks`, set when the image starts, is not nil).
 
 Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back. Removing the extension `Integer>>#gcd:` alone (`MCMethodDefinition>>#unload`) leaves the `gcd:` of a LargeInteger, and so the arithmetic of Fractions with a LargeInteger part, raising a MessageNotUnderstood until Pharo's method is back. Without `SHA256>>#hashStream:`, `SHA256 hashMessage:` and HMAC-SHA256 raise `SubclassResponsibility`.
 "
@@ -31,6 +32,15 @@ Class {
 		'GcdSmallBytes',
 		'HasSHA256',
 		'Hidden',
+		'ImplementorsChecks',
+		'ImplementorsLoop',
+		'ImplementorsMinimum',
+		'LookupChecks',
+		'LookupClasses',
+		'LookupFallback',
+		'LookupMethods',
+		'LookupSelectors',
+		'LookupVerified',
 		'Plugins',
 		'PluginsSession'
 	],
@@ -133,6 +143,201 @@ VMPrimitiveOverrides class >> nextChunkFrom: aStream [
 	^ nil
 ]
 
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> checksOf: behaviorSelectors dictionary: dictionarySelectors [
+	"The checks of primCanUnderstand:in:checks: and primImplementorsOf:in:from:to:checks:, { MethodDictionary. Behavior. behaviorPairs. dictionaryPairs. selectorPairs }, for the methods that the lookups of behaviorSelectors from Behavior, of dictionarySelectors from MethodDictionary, and of basicIdentityHash (which MethodDictionary>>#scanFor: sends to the selector) from ByteSymbol find now; nil when one finds none"
+
+	| pairs |
+	pairs := [ :class :selectors |
+	         Array new: selectors size * 2 streamContents: [ :stream |
+		         selectors do: [ :each |
+			         stream
+				         nextPut: each;
+				         nextPut: ((class lookupSelector: each) ifNil: [ ^ nil ]) ] ] ].
+	^ {
+		  MethodDictionary.
+		  Behavior.
+		  (pairs value: Behavior value: behaviorSelectors).
+		  (pairs value: MethodDictionary value: dictionarySelectors).
+		  (pairs value: ByteSymbol value: #( #basicIdentityHash )) }
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> currentLookupMethods [
+	"The checks of Behavior>>#canUnderstand: and of SystemNavigation>>#allImplementorsOf:, from the methods of Behavior, MethodDictionary and ByteSymbol as they are now: the messages that Pharo's code of each sends to the behaviors, then to their method dictionaries, then to the selector"
+
+	^ {
+		  (self
+			   checksOf: #( #classAndMethodFor:do:ifAbsent: #withAllSuperclassesDo: #superclass #compiledMethodAt:ifPresent: #methodDict )
+			   dictionary: #( #at:ifPresent: #findElementOrNil: #scanFor: #basicAt: )).
+		  (self
+			   checksOf: #( #includesSelector: #methodDict #>> #compiledMethodAt: )
+			   dictionary: #( #includesKey: #scanFor: #basicAt: #at: #at:ifAbsent: #findElementOrNil: )) }
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> implementorsChecks [
+	"The checks that implementorsOf:in:checks: passes to its primitive, or nil when SystemNavigation>>#allImplementorsOf: runs Pharo's code: when hidden, on a VM without a UtilsPlugin of version 1.4, or when the methods they name are no longer those of the image (verifyLookup, lookupFailed:)"
+
+	^ ImplementorsChecks
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> implementorsMinimum [
+	"The smallest number of behaviors for which implementorsOf:in:checks: calls the primitive: for fewer, the fixed cost of a call is more than the sends of Pharo's code (on Cog, whose sends are cheaper, more behaviors)"
+
+	^ ImplementorsMinimum ifNil: [ self implementorsMinimumOfThisVM ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> implementorsMinimumOfThisVM [
+	"implementorsMinimum on this VM: on Cog, whose sends are cheaper, more behaviors"
+
+	^ Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 12 ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> implementorsOf: aSelector in: behaviors checks: checks [
+	"What behaviors select: [ :class | class includesSelector: aSelector ] thenCollect: [ :class | class >> aSelector ] answers (SystemNavigation>>#allImplementorsOf:), sending the elements the same messages in the same order: through the primitive (OrderedCollection>>#implementorsOf:checks:) when behaviors is an OrderedCollection of at least implementorsMinimum elements whose select:thenCollect: is still the method that OrderedCollection>>#implementorsOf:checks: stands for (implementorsLoop: the one in OrderedCollection's own dictionary, which the lookup from that class finds first), else by that very expression. ImplementorsMinimum is read once, and nil (never assigned so by updateLookup) is the expression's"
+
+	(behaviors class == OrderedCollection and: [
+		 behaviors size >= (ImplementorsMinimum ifNil: [ SmallInteger maxVal ]) and: [
+			 (OrderedCollection methodDict at: #select:thenCollect: ifAbsent: nil) == ImplementorsLoop ] ]) ifTrue: [
+		^ behaviors implementorsOf: aSelector checks: checks ].
+	^ behaviors
+		  select: [ :class | class includesSelector: aSelector ]
+		  thenCollect: [ :class | class >> aSelector ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> implementorsLoop [
+	"The method that OrderedCollection>>#implementorsOf:checks: stands for: OrderedCollection>>#select:thenCollect: as resetLookup found it. When OrderedCollection's dictionary has another method for select:thenCollect: (changed, recompiled or instrumented), or none, implementorsOf:in:checks: sends select:thenCollect:, as Pharo's code does"
+
+	^ ImplementorsLoop
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupAnswer: anInteger for: aBehavior checks: checks [
+	"Sent by Behavior>>#canUnderstand: when its primitive answered a SmallInteger: 0, the checks hold for no behavior (lookupFailed:); 1, they do not hold for aBehavior (a class side that overrides a message of the checks, a chain of more than 64 lookups...), whatever the selector: lookupChecksFor: answers nil for it, so that the next calls for aBehavior run Pharo's code without calling the primitive, until another behavior gets that answer or updateLookup runs"
+
+	anInteger == 0 ifTrue: [ ^ self lookupFailed: checks ].
+	LookupFallback := aBehavior
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupChecksFor: aBehavior [
+	"Sent by Behavior>>#canUnderstand: before its primitive: lookupChecks, or nil for the last behavior for which the primitive answered that the checks do not hold (lookupAnswer:for:checks:)"
+
+	^ aBehavior == LookupFallback ifFalse: [ LookupChecks ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupFallback [
+	"The last behavior for which primCanUnderstand:in:checks: answered 1 (lookupAnswer:for:checks:), or nil"
+
+	^ LookupFallback
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupChecks [
+	"The checks of primCanUnderstand:in:checks: (lookupChecksFor:), or nil when Pharo's code runs: when hidden, on a VM without a UtilsPlugin of version 1.4, or when the methods they name are no longer those of the image (verifyLookup, lookupFailed:)"
+
+	^ LookupChecks
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupFailed: checks [
+	"Sent when a primitive answered 0 for checks: the methods they name are no longer those that the lookups from Behavior or from MethodDictionary find (a method changed without an announcement: a MetaLink, a breakpoint, a basic change of a dictionary). Pharo's code then runs without calling the primitive, until verifyLookup finds the methods again"
+
+	LookupVerified := LookupVerified collect: [ :each | each == checks ifFalse: [ each ] ].
+	self updateLookup
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupHolds: checks [
+	"Whether the lookups of the messages of checks still find the methods they name (checksOf:dictionary:)"
+
+	^ checks notNil and: [
+		  { Behavior. MethodDictionary. ByteSymbol } with: (checks last: 3) do: [ :class :pairs |
+			  pairs pairsDo: [ :selector :method | (class lookupSelector: selector) == method ifFalse: [ ^ false ] ] ].
+		  true ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupSelectors [
+	"The selectors whose methods the checks name: a change of a method of one of them makes verifyLookup run"
+
+	^ LookupSelectors ifNil: [ #(  ) ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupClasses [
+	"The classes whose methods the lookups of the checks from Behavior, MethodDictionary and ByteSymbol go through (those and their superclasses): only a change of a method of theirs makes verifyLookup run"
+
+	^ LookupClasses ifNil: [ #(  ) ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> methodChanged: aMethodAnnouncement [
+	"A method was added, changed or removed (SystemAnnouncer): if its selector is one of the checks, the behavior of lookupFallback is forgotten (its class side may have changed), and if its class is one of lookupClasses, the checks are verified again"
+
+	(self lookupSelectors includes: aMethodAnnouncement selector) ifFalse: [ ^ self ].
+	LookupFallback := nil.
+	(self lookupClasses includes: aMethodAnnouncement methodClass) ifTrue: [ self verifyLookup ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> resetLookup [
+	"Takes the methods of Behavior, MethodDictionary and ByteSymbol that the primitives of canUnderstand: and allImplementorsOf: stand for, as they are now, as Pharo's (sent when the package is loaded): when one of them changes later, the overrides run Pharo's code until this is sent again"
+
+	| selectors |
+	LookupMethods := self currentLookupMethods.
+	ImplementorsLoop := OrderedCollection compiledMethodAt: #select:thenCollect: ifAbsent: nil.
+	selectors := IdentitySet new.
+	LookupMethods do: [ :checks |
+		checks ifNotNil: [ (checks last: 3) do: [ :pairs | pairs pairsDo: [ :selector :method | selectors add: selector ] ] ] ].
+	LookupSelectors := selectors.
+	LookupClasses := (Behavior withAllSuperclasses , MethodDictionary withAllSuperclasses , ByteSymbol withAllSuperclasses) asIdentitySet.
+	self verifyLookup
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> updateLookup [
+	"Sets lookupChecks and implementorsChecks: the checks taken by resetLookup that verifyLookup found to hold, or nil when hidden or on a VM without a UtilsPlugin of version 1.4; implementorsMinimum, for this VM, in one assignment (another process may read it meanwhile); and forgets lookupFallback"
+
+	| use minimum |
+	use := Hidden ~~ true and: [ LookupVerified notNil and: [ self hasLookup ] ].
+	minimum := self implementorsMinimumOfThisVM.
+	ImplementorsMinimum := minimum.
+	LookupFallback := nil.
+	LookupChecks := use ifTrue: [ LookupVerified first ].
+	ImplementorsChecks := use ifTrue: [ LookupVerified last ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> verifyLookup [
+	"Keeps the checks taken by resetLookup whose methods the lookups still find (lookupHolds:), then updateLookup: sent when the image starts and when a method of one of their selectors changes"
+
+	LookupVerified := (LookupMethods ifNil: [ #( nil nil ) ]) collect: [ :checks | (self lookupHolds: checks) ifTrue: [ checks ] ].
+	self updateLookup
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primCanUnderstand: selector in: aBehavior checks: checks [
+	"true or false, as Pharo's Behavior>>#canUnderstand: answers: whether the method dictionary of aBehavior or of one of its superclasses has selector, read as MethodDictionary's code reads it; nil when Pharo's code must answer (the lookup of a message of checks from MethodDictionary or from the class of selector does not reach its method; a dictionary not of the class first in checks, a forwarder on the way, a selector without an identity hash yet, a table that Pharo's code would fail on), or when the primitive failed (checks not of the shape of checksOf:dictionary:, or a VM whose UtilsPlugin is older than 1.4: pharo-vm, docs/UtilsPlugin.md); 0 when the checks hold for no behavior (a lookup from Behavior or from MethodDictionary does not reach its method: lookupFailed:); 1 when Pharo's code must answer for aBehavior whatever the selector (the lookup of a message of checks from the class of aBehavior or of one of its superclasses does not reach its method, or goes through more than 64 classes: lookupAnswer:for:checks:)"
+
+	<primitive: 'primitive_canunderstand' module: 'UtilsPlugin'>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primImplementorsOf: selector in: behaviors from: start to: stop checks: checks [
+	"A new Array, in the order of the elements start to stop of the Array behaviors, of those whose method dictionary has selector, as Behavior>>#includesSelector: selects them, up to the first element that the primitive does not read (not a behavior; the lookup of a message of checks from its class does not reach its method; a dictionary that the probe of primCanUnderstand:in:checks: cannot read), whose index is then the last element; or nil when Pharo's code must answer (a selector without an identity hash, the lookup of basicIdentityHash from its class) or when the primitive failed (behaviors not an Array, start and stop not indexes of it, checks not of the shape of checksOf:dictionary:, or a VM whose UtilsPlugin is older than 1.4: pharo-vm, docs/UtilsPlugin.md); 0 when the checks hold for no behavior (lookupFailed:)"
+
+	<primitive: 'primitive_implementors' module: 'UtilsPlugin'>
+	^ nil
+]
+
 { #category : 'primitives' }
 VMPrimitiveOverrides class >> primDecode: bytes from: start to: stop flags: flags wideStringClass: wideClass into: destOrNil at: index [
 	"A new ByteString or wideClass instance, the characters written into destOrNil, a status word (a negative SmallInteger), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
@@ -160,6 +365,13 @@ VMPrimitiveOverrides class >> hasGcd [
 	"Whether the VM's LargeIntegers plugin has primDigitGcd"
 
 	^ self plugin: #gcd
+]
+
+{ #category : 'plugins' }
+VMPrimitiveOverrides class >> hasLookup [
+	"Whether the VM has a UtilsPlugin with primitive_canunderstand and primitive_implementors (version 1.4 or later)"
+
+	^ self plugin: #lookup
 ]
 
 { #category : 'plugins' }
@@ -254,7 +466,8 @@ VMPrimitiveOverrides class >> hidden: aBoolean [
 
 	Hidden := aBoolean.
 	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ].
-	self updateGcd
+	self updateGcd.
+	self updateLookup
 ]
 
 { #category : 'class initialization' }
@@ -264,7 +477,10 @@ VMPrimitiveOverrides class >> initialize [
 	Base64Maps := nil.
 	PluginsSession := nil.
 	self updateGcd.
-	SessionManager default registerUserClassNamed: self name
+	SessionManager default registerUserClassNamed: self name.
+	SystemAnnouncer uniqueInstance unsubscribe: self.
+	SystemAnnouncer uniqueInstance when: MethodAdded , MethodModified , MethodRemoved send: #methodChanged: to: self.
+	self resetLookup
 ]
 
 { #category : 'plugins' }
@@ -274,6 +490,21 @@ VMPrimitiveOverrides class >> plugin: aSymbol [
 	^ self plugins at: aSymbol ifAbsent: [
 		  PluginsSession := nil.
 		  self plugins at: aSymbol ifAbsent: [ false ] ]
+]
+
+{ #category : 'system startup' }
+VMPrimitiveOverrides class >> startUp: resuming [
+	"The image may start on another VM: #gcdSmallBytes again; lookupChecks and implementorsChecks follow its UtilsPlugin, and the methods they name are verified again"
+
+	self updateGcd.
+	self verifyLookup
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveOverrides class >> unload [
+
+	SessionManager default unregisterClassNamed: self name.
+	SystemAnnouncer uniqueInstance unsubscribe: self
 ]
 
 { #category : 'plugins' }
@@ -289,6 +520,7 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #numberParsing put: ('1.5' readStream primNextNumberMode: 0 maxExponent: 0) = 1.5;
 			           at: #gcd put: (12 primDigitGcd: 18) = 6;
 			           at: #sha256 put: (self primSHA256: (WordArray new: 8) bytes: ByteArray new from: 1 to: 0) notNil;
+			           at: #lookup put: (self primCanUnderstand: #yourself in: Object checks: self currentLookupMethods first) == true;
 			           yourself.
 		HasSHA256 := Plugins at: #sha256.
 		PluginsSession := Smalltalk session ].
@@ -343,13 +575,6 @@ VMPrimitiveOverrides class >> primTimSortInfo [
 	^ nil
 ]
 
-{ #category : 'system startup' }
-VMPrimitiveOverrides class >> startUp: isImageStarting [
-	"The image may start on another VM: #gcdSmallBytes again"
-
-	self updateGcd
-]
-
 { #category : 'reading' }
 VMPrimitiveOverrides class >> readNumber: aStringOrStream mode: mode [
 	"The number at the start of aStringOrStream, a ByteString or a ReadStream (exactly) on one, as NumberParser reads it (mode 0, nextNumber with the setting maxExponent; mode 1, nextIntegerBase: 10), the stream left after it, when the UtilsPlugin reads it (ReadStream>>#primNextNumberMode:maxExponent:); else nil, the stream unchanged"
@@ -383,12 +608,6 @@ VMPrimitiveOverrides class >> stringClasses [
 		  ByteSymbol.
 		  WideString.
 		  WideSymbol }
-]
-
-{ #category : 'class initialization' }
-VMPrimitiveOverrides class >> unload [
-
-	SessionManager default unregisterClassNamed: self name
 ]
 
 { #category : 'switch' }
