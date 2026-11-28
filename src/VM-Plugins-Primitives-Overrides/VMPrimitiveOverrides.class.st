@@ -1,0 +1,218 @@
+"
+I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share. The package replaces methods of Pharo (12 to 15, where their code is the same) so that they use primitives the Pharo VM of massimo-nocentini/pharo-vm already has, and answer what Pharo's code answers:
+
+- `SequenceableCollection>>#sort` and `#sorted`, `OrderedCollection>>#sort` and `SortedCollection>>#reSort` (behind `asSortedCollection`, `as: SortedCollection`, `addAll:` without a sort block) sort an `Array` of numbers or of strings with `primitiveSortObjects` of the `TimSortPlugin`;
+- `ZnBase64Encoder>>#encode:` and `#decode:` (behind `base64Encoded` and `base64Decoded`) go through `primitiveBase64Encode` and `primitiveBase64Decode` of the `SimdUTFPlugin` when the configuration and the input are ones that SimdUTF answers exactly as Zinc does;
+- `MD5>>#initialize` copies its literal state, so that the `MD5Plugin` can update it (Pharo's literal is read-only and shared by every instance);
+- `SmallInteger>>#printStringBase:nDigits:` puts Characters with `at:put:` (Pharo's `byteAt:put:` of a Character fails its primitive on every digit);
+- `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
+
+Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
+
+- `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
+- `VMPrimitiveOverrides hasTimSort` and `hasSimdUTF` tell whether the VM has the plugins (asked once per session).
+
+Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
+"
+Class {
+	#name : 'VMPrimitiveOverrides',
+	#superclass : 'Object',
+	#classVars : [
+		'Base64Maps',
+		'Hidden',
+		'Plugins',
+		'PluginsSession'
+	],
+	#category : 'VM-Plugins-Primitives-Overrides',
+	#package : 'VM-Plugins-Primitives-Overrides'
+}
+
+{ #category : 'base64' }
+VMPrimitiveOverrides class >> base64Decode: aByteString options: options [
+	"A ByteArray of the base64 aByteString, the last quad's padding optional, ASCII white space skipped, or nil"
+
+	| answer |
+	answer := self
+		          primBase64Decode: aByteString
+		          from: 1
+		          to: aByteString size
+		          options: options
+		          lastChunk: 0
+		          into: nil
+		          at: 1.
+	^ answer class == ByteArray
+		  ifTrue: [ answer ]
+		  ifFalse: [ nil ]
+]
+
+{ #category : 'base64' }
+VMPrimitiveOverrides class >> base64Encode: aByteArray options: options lineLength: lineLength lineEnd: lineEnd [
+	"A ByteString of the base64 of aByteArray, or nil"
+
+	| answer |
+	answer := self
+		          primBase64Encode: aByteArray
+		          from: 1
+		          to: aByteArray size
+		          options: options
+		          lineLength: lineLength
+		          lineEnd: lineEnd
+		          into: nil
+		          at: 1.
+	^ answer class == ByteString
+		  ifTrue: [ answer ]
+		  ifFalse: [ nil ]
+]
+
+{ #category : 'base64' }
+VMPrimitiveOverrides class >> base64MapNotIn: aString [
+	"A map of ByteString class>>#findFirstInString:inSet:startingAt: that has the bytes not in aString"
+
+	| map |
+	map := ByteArray new: 256 withAll: 1.
+	aString do: [ :each | map at: each asInteger + 1 put: 0 ].
+	^ map
+]
+
+{ #category : 'base64' }
+VMPrimitiveOverrides class >> base64Maps [
+	"{ the bytes outside the standard alphabet. those outside the URL alphabet. those that are not white space }, maps of ByteString class>>#findFirstInString:inSet:startingAt:, made once (two processes that make them at once make the same)"
+
+	^ Base64Maps ifNil: [
+		  | encoder |
+		  encoder := ZnBase64Encoder new.
+		  Base64Maps := {
+			                (self base64MapNotIn: encoder alphabet).
+			                (self base64MapNotIn: (encoder beForURLEncoding; alphabet)).
+			                (self base64MapNotIn: self base64WhiteSpace) } ]
+]
+
+{ #category : 'base64' }
+VMPrimitiveOverrides class >> base64WhiteSpace [
+	"The white space that both SimdUTF and ZnBase64Encoder skip (Character>>#isSeparator): space, tab, line feed, form feed, carriage return"
+
+	^ String withAll: (#( 32 9 10 12 13 ) collect: [ :each | Character value: each ])
+]
+
+{ #category : 'plugins' }
+VMPrimitiveOverrides class >> hasSimdUTF [
+	"Whether the VM has the SimdUTFPlugin"
+
+	^ self plugins at: #SimdUTFPlugin
+]
+
+{ #category : 'plugins' }
+VMPrimitiveOverrides class >> hasTimSort [
+	"Whether the VM has the TimSortPlugin"
+
+	^ self plugins at: #TimSortPlugin
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> hidden [
+
+	^ Hidden ifNil: [ false ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> hidden: aBoolean [
+	"true: every override runs Pharo's code, as on a VM without the plugins"
+
+	Hidden := aBoolean
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveOverrides class >> initialize [
+
+	Base64Maps := nil.
+	PluginsSession := nil
+]
+
+{ #category : 'plugins' }
+VMPrimitiveOverrides class >> plugins [
+	"Which of the plugins the VM has, asked once per session: the name of a missing plugin's module would be looked up again by every call of its primitives"
+
+	PluginsSession == Smalltalk session ifFalse: [
+		Plugins := Dictionary new
+			           at: #TimSortPlugin put: self primTimSortInfo notNil;
+			           at: #SimdUTFPlugin put: self primSimdUTFInfo notNil;
+			           yourself.
+		PluginsSession := Smalltalk session ].
+	^ Plugins
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primBase64Decode: source from: start to: stop options: options lastChunk: mode into: destOrNil at: index [
+	"A new ByteArray, the bytes written into destOrNil, a status word (an Integer), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
+
+	<primitive: 'primitiveBase64Decode' module: 'SimdUTFPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primBase64Encode: bytes from: start to: stop options: options lineLength: lineLength lineEnd: lineEnd into: destOrNil at: index [
+	"A new ByteString, the characters written into destOrNil, a status word (an Integer), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
+
+	<primitive: 'primitiveBase64Encode' module: 'SimdUTFPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primSimdUTFInfo [
+	"An Array describing the SimdUTFPlugin, or nil without it"
+
+	<primitive: 'primitiveInfo' module: 'SimdUTFPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primSortObjects: anArray from: start to: stop descending: aBoolean stringClasses: classes [
+	"anArray, its elements start to stop sorted in place, or nil when the primitive failed (the TimSortPlugin of pharo-vm, docs/TimSort.md): the elements must be all numbers (SmallIntegers, Floats but NaN, LargeIntegers, compared exactly) or all strings of the classes of classes (compared by code point)"
+
+	<primitive: 'primitiveSortObjects' module: 'TimSortPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primTimSortInfo [
+	"An Array describing the TimSortPlugin, or nil without it"
+
+	<primitive: 'primitiveInfo' module: 'TimSortPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'sorting' }
+VMPrimitiveOverrides class >> sort: anArray from: start to: stop [
+	"Whether the elements start to stop of anArray (exactly an Array) are now sorted by <=, stably, by the TimSortPlugin; false when the VM has none, or when the primitive does not take them (other elements, a read-only Array): Pharo's code must sort them then"
+
+	^ (self usesTimSort and: [
+		   (self
+			    primSortObjects: anArray
+			    from: start
+			    to: stop
+			    descending: false
+			    stringClasses: self stringClasses) notNil ])
+]
+
+{ #category : 'sorting' }
+VMPrimitiveOverrides class >> stringClasses [
+	"The classes whose instances the TimSortPlugin compares by code point, as String>>#<= does: exactly these, not their subclasses, which may compare otherwise"
+
+	^ {
+		  ByteString.
+		  ByteSymbol.
+		  WideString.
+		  WideSymbol }
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> usesSimdUTF [
+
+	^ self hidden not and: [ self hasSimdUTF ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> usesTimSort [
+
+	^ self hidden not and: [ self hasTimSort ]
+]

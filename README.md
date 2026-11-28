@@ -3,7 +3,8 @@
 The Smalltalk side of two plugins of the Pharo VM (Pharo 12 to 15):
 
 - the **UtilsPlugin**: five small features in C, each with a Smalltalk twin that answers the same bits when the VM has no plugin;
-- the **CairoPlugin**: Athens drawing through cairo with named primitives instead of the callouts of the FFI, opt-in (see [CairoPlugin](#cairoplugin)).
+- the **CairoPlugin**: Athens drawing through cairo with named primitives instead of the callouts of the FFI, opt-in (see [CairoPlugin](#cairoplugin));
+- **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, MD5Plugin, Matrix2x3Plugin), opt-in (see [Overrides](#overrides)).
 
 ```smalltalk
 Metacello new
@@ -12,7 +13,7 @@ Metacello new
 	load
 ```
 
-The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, are in no other group: they load only when named.
+The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, and the groups of the overrides, `Overrides` and `OverridesTests`, are in no other group: they load only when named.
 
 The plugin is built by [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm), in `plugins/UtilsPlugin`, where this repository is the submodule `plugins/UtilsPlugin/vm-plugins-primitives.st`. Its `docs/UtilsPlugin.md` is the contract: the semantics, the primitives, the tests and the speed.
 
@@ -84,6 +85,47 @@ CairoPlugin counters.			"the cairo calls made by the plugin, by function"
 - `VM-Plugins-Primitives-Cairo-Tests` (group `CairoTests`) checks the pixels, the cairo state, the answers and the calls of every group against the FFI, the failures of every primitive, the installer and the sessions: 51 tests: with the plugin, on Pharo 12 to 15 and on the WebAssembly VM, 48 pass and 3 (those of a VM without it) do not apply; without it 23 pass and the others skip, saying why.
 - `VM-Plugins-Primitives-Cairo-Benchmarks` (group `CairoBenchmarks`, `CairoPluginBenchmark`) measures the FFI against the groups, in one image, the modes interleaved; pharo-vm's `plugins/CairoPlugin/bench/run-bench.sh <vm-dir> <image.zip> [--wasm | --wasm-web]` loads the three groups and runs it, and `summarize.py` makes the tables.
 - **Speed** (FFI time / plugin time with every group installed, the geometric mean over the scenes of the benchmark): 1.55x on Cog (from 1.05x for a Roassal graph, where rasterizing dominates, to 3.9x for `drawString:`; single calls 1.8 to 3.9x faster) and 2.8x on the WebAssembly VMs (1.4 to 1.9x for Roassal, 8.5 to 11x for `drawString:`). The display of a surface in a Morph (`asForm`) stays on the FFI: about 2% of a frame. The tables are in pharo-vm's `docs/CairoPlugin.md`.
+
+## Overrides
+
+The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces nine methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
+
+```smalltalk
+Metacello new
+	baseline: 'VMPluginsPrimitives';
+	repository: 'github://massimo-nocentini/vm-plugins-primitives.st:master/src';
+	load: #( 'Overrides' )
+```
+
+| Method | What it does now |
+|---|---|
+| `SequenceableCollection>>#sort`, `#sorted`, `OrderedCollection>>#sort` | An `Array` or `OrderedCollection` of numbers or of strings is sorted by the TimSortPlugin (`primitiveSortObjects`). |
+| `SortedCollection>>#reSort` | The same, for a SortedCollection without a sort block (`asSortedCollection`, `as: SortedCollection`, `addAll:`). |
+| `ZnBase64Encoder>>#encode:`, `#decode:` | Encoding and decoding go through the SimdUTFPlugin when the configuration and the input are ones SimdUTF answers exactly as Zinc does (this covers `base64Encoded` and `base64Decoded`). |
+| `MD5>>#initialize` | Copies its literal state. Pharo's literal is read-only and shared, and with an MD5Plugin every hash fails. |
+| `SmallInteger>>#printStringBase:nDigits:` | Stores the digits with `at:put:`. Pharo's `byteAt:put:` of a Character fails its primitive for every digit. |
+| `MatrixTransform2x3>>#isPureTranslation` | Its Smalltalk code compares the cells that the Matrix2x3Plugin compares. Pharo's swaps `a21` and `a22`, so without the plugin even the identity is not a translation. |
+
+- **The same answers.** Each override runs Pharo's code, unchanged, when the VM has no such plugin, when the primitive fails, or when the input is one the primitive might answer differently. In those cases you get Pharo's own result or error.
+  - The sorts are stable, as Pharo's merge sort is.
+  - One difference: `reSort` keeps equal but not identical elements (`1` and `1.0`) in their order, where Pharo's quicksort may swap them.
+  - Base64 decoding takes the fast path only for characters of the alphabet, with white space only between quads and padding only at the end, because Zinc skips white space only between quads and SimdUTF anywhere.
+- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code. The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, and base64 under 17 configurations of the encoder, including corrupted inputs.
+  - `VMPrimitiveOverrides hasTimSort` and `hasSimdUTF` tell whether the VM has the plugins. The answer is asked once per session.
+- **Speed** in milliseconds, with Pharo 15, Pharo's code → the override, median of 5 runs:
+
+| | Cog (native) | WebAssembly (node) |
+|---|---|---|
+| `sort` of 100,000 SmallIntegers | 40 → 12 | 162 → 12 |
+| `sorted` of 30,000 strings | 18 → 11 | 78 → 15 |
+| `asSortedCollection` of 100,000 SmallIntegers | 28 → 11 | 92 → 14 |
+| `base64Encoded` of 1 MB | 41 → 0.5 | 152 → 1 |
+| `base64Decoded` of 1.3 MB (one line) | 78 → 1 | 367 → 3 |
+| decoding of 1.3 MB in lines of 76 with CRLF | 83 → 3 | 378 → 7 |
+| 100,000 `printStringBase: 10 nDigits: 8` | 48 → 23 | 166 → 102 |
+
+- **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
+- **Unloading** the package removes the methods it replaced. Load Pharo's packages again to get them back.
 
 ## Notes on the UtilsPlugin
 
