@@ -1055,9 +1055,9 @@ VMPrimitiveOverridesLookupTest >> testImplementorsLoopChanged [
 
 { #category : 'tests' }
 VMPrimitiveOverridesLookupTest >> testForwardedDictionaries [
-	"A method dictionary on the lookups of the checks made a forwarder (MethodDictionary>>#grow ends with becomeForward:, and the class's slot holds the forwarder until the VM follows it): the primitives answer nil, not 0 (the VM follows it, a plugin cannot: the checks still hold), and the overrides keep the checks"
+	"A method dictionary on the lookups of the checks made a forwarder (MethodDictionary>>#grow ends with becomeForward:, and the class's slot holds the forwarder until the VM follows it), or a key of one: the primitives answer nil, not 0 (the VM follows it, a plugin cannot: the checks still hold), and the overrides keep the checks"
 
-	| canChecks implementorsChecks behaviors answers |
+	| canChecks implementorsChecks behaviors answers metaclass method key behavior checks |
 	VMPrimitiveOverrides hasLookup ifFalse: [ ^ self skip: 'the VM has no UtilsPlugin of version 1.4 or later' ].
 	canChecks := VMPrimitiveOverrides lookupChecks.
 	implementorsChecks := VMPrimitiveOverrides implementorsChecks.
@@ -1088,7 +1088,23 @@ VMPrimitiveOverridesLookupTest >> testForwardedDictionaries [
 	self assert: (answers allSatisfy: [ :each | each isNil or: [ each == true or: [ each isArray ] ] ]).
 	"a full garbage collection follows the forwarders that are left"
 	Smalltalk garbageCollect.
-	self assert: (VMPrimitiveOverrides primCanUnderstand: #add: in: OrderedCollection checks: canChecks) equals: true
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #add: in: OrderedCollection checks: canChecks) equals: true.
+	"a forwarder key before the selector of the checks in a dictionary at the anchor (an anonymous metaclass as the anchor, its dictionary searched from the first key): nil, not 0"
+	#lkCheck basicIdentityHash.
+	metaclass := Behavior newAnonymousSubclass.
+	method := metaclass compiler compile: 'lkCheck ^ 1'.
+	key := Object new.
+	metaclass methodDict: (self dictionaryWithKeys: { 1 -> key. 2 -> #lkCheck } values: { 1 -> method. 2 -> method } size: 8).
+	behavior := metaclass basicNew.
+	behavior instVarAt: 1 put: nil; instVarAt: 2 put: (MethodDictionary new at: #lkFoo put: Object >> #yourself; yourself); instVarAt: 3 put: Object format.
+	checks := { MethodDictionary. metaclass. { #lkCheck. method }. canChecks fourth. canChecks fifth }.
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) equals: true.
+	key becomeForward: Object new.
+	"(another checks Array: the lookup kept for the first one compares the key it found, not the others)"
+	checks := checks copy.
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) isNil.
+	Smalltalk garbageCollect.
+	self assert: (VMPrimitiveOverrides primCanUnderstand: #lkFoo in: behavior checks: checks) equals: true
 ]
 
 { #category : 'tests' }
@@ -1145,6 +1161,16 @@ VMPrimitiveOverridesLookupTest >> testSmallDictionariesOfTheVM [
 	self deny: (class includesSelector: #printOn:).
 	VMPrimitiveOverrides hasLookup ifTrue: [ self assert: (self primImplementorsOf: #printOn: in: { Object. class. Object class }) equals: { Object. 2 } ].
 	self assertImplementorsOf: #printOn: in: (OrderedCollection withAll: { Object. class. Object class }).
+	"the same selector twice in 8 keys, the method of the checks first: the VM runs the first"
+	class class methodDict: (self
+			 dictionaryWithKeys: { 2 -> #superclass. 5 -> #superclass }
+			 values: { 2 -> (Behavior >> #superclass). 5 -> (scratch methodDict at: #superclass) }
+			 size: 8).
+	#superclass flushCache.
+	#includesSelector: flushCache.
+	self assert: class superclass identicalTo: Object.
+	VMPrimitiveOverrides hasLookup ifTrue: [ self assert: (self primCanUnderstand: #printString in: class) equals: true ].
+	#( #printString #yourself #lkNoSuchSelector ) do: [ :selector | self assertCanUnderstand: class selector: selector ].
 	"32 keys: the VM stops at the nil too"
 	class class methodDict: (build value: #superclass value: 20).
 	self assert: class class methodDict basicSize equals: 32.
