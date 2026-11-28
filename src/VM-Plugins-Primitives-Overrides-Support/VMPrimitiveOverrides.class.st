@@ -6,6 +6,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `MD5>>#initialize` copies its literal state, so that the `MD5Plugin` can update it (Pharo's literal is read-only and shared by every instance);
 - `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printStringBase:length:padded:`, `printPaddedWith:to:` and the printing of LargeIntegers) and `#printStringBase:nDigits:` let `primitive_printinteger` of the `UtilsPlugin` (version 1.2) write the characters; `printStringBase:nDigits:` also puts Characters with `at:put:` (Pharo's `byteAt:put:` of a Character fails its primitive on every digit);
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
+- `ChunkReadStream>>#next` (Pharo 13 and later, package `VM-Plugins-Primitives-Overrides-Pharo13`) and `#basicNextChunk` (Pharo 12, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
@@ -93,6 +94,42 @@ VMPrimitiveOverrides class >> base64WhiteSpace [
 	"The white space that both SimdUTF and ZnBase64Encoder skip (Character>>#isSeparator): space, tab, line feed, form feed, carriage return"
 
 	^ String withAll: (#( 32 9 10 12 13 ) collect: [ :each | Character value: each ])
+]
+
+{ #category : 'chunks' }
+VMPrimitiveOverrides class >> decodeUTF8: bytes from: start to: stop [
+	"The characters of the UTF-8 bytes start to stop of bytes (a ByteArray), decoded by the SimdUTFPlugin into a ByteString when each is at most U+00FF, else a WideString, as ZnUTF8Encoder decodes them; nil when they are not valid UTF-8, or hold a U+FEFF (which ZnUTF8Encoder drops), or when the primitive fails"
+
+	| string |
+	string := self
+		          primDecode: bytes
+		          from: start
+		          to: stop
+		          flags: 0
+		          wideStringClass: WideString
+		          into: nil
+		          at: 1.
+	string isString ifFalse: [ ^ nil ].
+	(string isWideString and: [ (string indexOf: (Character value: 16rFEFF)) > 0 ]) ifTrue: [ ^ nil ].
+	^ string
+]
+
+{ #category : 'chunks' }
+VMPrimitiveOverrides class >> nextChunkFrom: aStream [
+	"The next chunk of aStream, the decorated stream of a ChunkReadStream, as ChunkReadStream>>#next (Pharo 13 and later) or #basicNextChunk (Pharo 12) reads it, read from the bytes in the buffer when aStream is a SourceFile or a ZnCharacterReadStream on a ZnBufferedReadStream with a ZnUTF8Encoder; nil, having read nothing, when it cannot answer so: Pharo's code must read the chunk then"
+
+	self usesSimdUTF ifFalse: [ ^ nil ].
+	aStream class == SourceFile ifTrue: [ ^ aStream nextChunkFromBuffer ].
+	aStream class == ZnCharacterReadStream ifTrue: [ ^ aStream nextChunkFromBuffer ].
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primDecode: bytes from: start to: stop flags: flags wideStringClass: wideClass into: destOrNil at: index [
+	"A new ByteString or wideClass instance, the characters written into destOrNil, a status word (a negative SmallInteger), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
+
+	<primitive: 'primitiveDecode' module: 'SimdUTFPlugin' error: ec>
+	^ nil
 ]
 
 { #category : 'plugins' }

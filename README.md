@@ -4,7 +4,7 @@ The Smalltalk side of two plugins of the Pharo VM (Pharo 12 to 15):
 
 - the **UtilsPlugin**: five small features in C, each with a Smalltalk twin that answers the same bits when the VM has no plugin;
 - the **CairoPlugin**: Athens drawing through cairo with named primitives instead of the callouts of the FFI, opt-in (see [CairoPlugin](#cairoplugin));
-- **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, MD5Plugin, Matrix2x3Plugin), opt-in (see [Overrides](#overrides)).
+- **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, UtilsPlugin, ZipPlugin, MD5Plugin, Matrix2x3Plugin), opt-in (see [Overrides](#overrides)).
 
 ```smalltalk
 Metacello new
@@ -88,7 +88,7 @@ CairoPlugin counters.			"the cairo calls made by the plugin, by function"
 
 ## Overrides
 
-The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces seventeen methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
+The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces seventeen methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15. The group also loads the loop of `ChunkReadStream`, which differs: `#basicNextChunk` in Pharo 12 (package `VM-Plugins-Primitives-Overrides-Pharo12`), `#next` in Pharo 13 and later (`VM-Plugins-Primitives-Overrides-Pharo13`); Metacello loads the one of the image's version.
 
 The group loads `VM-Plugins-Primitives-Overrides-Support` first: `VMPrimitiveOverrides` and the new methods that the overrides send. Each override then works as soon as it is compiled, which matters because the compiler itself prints integers and sorts.
 
@@ -107,13 +107,15 @@ Metacello new
 | `MD5>>#initialize` | Copies its literal state. Pharo's literal is read-only and shared, and with an MD5Plugin every hash fails. |
 | `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printPaddedWith:to:` and the printing of LargeIntegers), `#printStringBase:nDigits:` | The UtilsPlugin writes the characters (`primitive_printinteger`, version 1.2 of the plugin). Without it, Pharo's code runs; there, `printStringBase:nDigits:` stores the digits with `at:put:`, because Pharo's `byteAt:put:` of a Character fails its primitive for every digit. |
 | `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:`, `ZipEncoder>>#privateSendBlock:with:with:with:` | Each names its primitive of the ZipPlugin again, before Pharo's own code (gzip, zlib, zip archives, PNG, `.mcz`). Pharo 12 to 14 have these pragmas already, and their methods are the same. Pharo 15 removed the pragmas and the method of `ZipWriteStream`, whose override sends `super`. The plugin is built into pharo-vm's WebAssembly VMs, and natively only with `FEATURE_PLUGIN_ZIP=ON`. |
+| `ChunkReadStream>>#next` (Pharo 13 and later), `#basicNextChunk` (Pharo 12) | Behind `sourceCode` and the reading of `.st` files and `.changes`: when the stream is a `SourceFile` or a `ZnCharacterReadStream` reading UTF-8 through a `ZnBufferedReadStream`, and the chunk lies in the buffer, `primitiveIndexOfAsciiInString` (MiscPrimitivePlugin) finds its `!` and the SimdUTFPlugin decodes it in one call. |
 | `MatrixTransform2x3>>#isPureTranslation` | Its Smalltalk code compares the cells that the Matrix2x3Plugin compares. Pharo's swaps `a21` and `a22`, so without the plugin even the identity is not a translation. |
 
 - **The same answers.** Each override runs Pharo's code, unchanged, when the VM has no such plugin, when the primitive fails, or when the input is one the primitive might answer differently. In those cases you get Pharo's own result or error.
   - The sorts are stable, as Pharo's merge sort is.
   - One difference: `reSort` keeps equal but not identical elements (`1` and `1.0`) in their order, where Pharo's quicksort may swap them.
+  - A chunk is read from the buffer only when the chunk and the byte after its `!` are in it, its bytes are valid UTF-8, and no U+FEFF is in it or right after a `!`: `ZnUTF8Encoder` skips every U+FEFF, even when it peeks for a doubled `!`. The stream is then left as Pharo's loop leaves it, with the next character peeked.
   - Base64 decoding takes the fast path only for characters of the alphabet, with white space only between quads and padding only at the end, because Zinc skips white space only between quads and SimdUTF anywhere.
-- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code (for `printStringBase:nDigits:`, with `at:put:`). The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, and base64 under 17 configurations of the encoder, including corrupted inputs.
+- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code (for `printStringBase:nDigits:`, with `at:put:`). The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, base64 under 17 configurations of the encoder, including corrupted inputs, and chunks: the sources of one class in 8 of the image, and streams of text, terminators, separators, characters of 2 to 4 bytes, U+FEFF and bytes that are not UTF-8, read through buffers of every size.
   - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF` and `hasPrinting` tell whether the VM has the plugins, and a UtilsPlugin that prints. The answer is asked once per session.
 - **Speed** in milliseconds, with Pharo 15, Pharo's code → the override, median of 5 runs:
 
@@ -128,6 +130,7 @@ Metacello new
 | 100,000 `printString` | 23 → 13 | 100 → 26 |
 | 100,000 `printStringBase: 16` | 28 → 11 | 127 → 23 |
 | 100,000 `printStringBase: 10 nDigits: 8` (stock Pharo → the override) | 48 → 13 | 166 → 27 |
+| `sourceCode` of 35,649 methods (one class in 4), best of 3 | 642 → 294 | 2751 → 795 |
 
 - **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
