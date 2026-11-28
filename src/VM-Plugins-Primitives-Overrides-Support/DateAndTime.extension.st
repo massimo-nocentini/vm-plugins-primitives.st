@@ -2,7 +2,7 @@ Extension { #name : 'DateAndTime' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 DateAndTime class >> midnightOfJulianDayOrNil: aJulianDayNumber offset: aDuration [
-	"The DateAndTime that DateAndTime class>>#basicYear:month:day:hour:minute:second:nanoSecond:offset: makes for midnight of the day aJulianDayNumber (local time) at the offset aDuration, which DateAndTime>>#midnight answers for any time of that day; or nil when aJulianDayNumber is not a SmallInteger from 1721426 (1 January of the year 1) to 1e9 (a day of the year 2733194). In that range Pharo's julian day numbers of DateAndTime>>#dayMonthYearDo: and of DateAndTime class>>#basicYear:month:day:hour:minute:second:nanoSecond:offset: are inverses, and the dates of the first are valid for the second (Year class>>#isLeapYear: counts no year 0): checked for every day of the range"
+	"The DateAndTime that DateAndTime class>>#basicYear:month:day:hour:minute:second:nanoSecond:offset: makes for midnight of the day aJulianDayNumber (local time) at the offset aDuration, which DateAndTime>>#midnight answers for any time of that day; or nil when aJulianDayNumber is not a SmallInteger from 1721426 (1 January of the year 1) to 1e9 (27 November 2733194). In that range Pharo's julian day numbers of DateAndTime>>#dayMonthYearDo: and of DateAndTime class>>#basicYear:month:day:hour:minute:second:nanoSecond:offset: are inverses, and the dates of the first are valid for the second (Year class>>#isLeapYear: counts no year 0): checked for every day of the range"
 
 	(aJulianDayNumber class == SmallInteger and: [ aJulianDayNumber >= 1721426 and: [ aJulianDayNumber <= 1000000000 ] ])
 		ifFalse: [ ^ nil ].

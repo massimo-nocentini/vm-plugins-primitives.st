@@ -1,5 +1,5 @@
 "
-I check the overrides of the arithmetic of dates (`Timespan>>#-`, `DateAndTime>>#-` in Pharo 12 and 13, `Date>>#addDays:`, `Date>>#addMonths:`, `DateAndTime>>#+`, `#julianDayOffset` and `#dayMonthYearDo:`): each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. They need no plugin, so nothing is skipped.
+I check the overrides of the arithmetic of dates (`Timespan>>#-`, `DateAndTime>>#-` in Pharo 12 and 13, `Date>>#addDays:`, `Date>>#addMonths:`, `DateAndTime>>#+` and `#dayMonthYearDo:`): each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. They need no plugin, so nothing is skipped.
 
 The answers are compared by `fingerprintOf:`: the class, and for Timespans, DateAndTimes and Durations every variable, recursively, and whether the offset of the answer is the very object of the receiver's; errors by their classes. The inputs are random days of the years 1 to 3000 and days around the ends of the range of the fast paths (the year 1, the julian day 1e9) and outside it (before the year 1, at the julian days of the year -4713, beyond 1e9), at offsets of whole hours, of seconds, of more than a day, with nanoseconds; starts that are not midnights; counts of days and months small, large, beyond the range, LargeIntegers, Fractions, Floats and nil; and every kind of operand of `-`: Dates, DateAndTimes, Durations, Timespans, Months, Weeks, Years, numbers, nil, strings, proxies (`VMPrimitiveOverridesDateProxy`), a class of a user that understands `asDateAndTime` (`VMPrimitiveOverridesTimestamp`), a subclass of Date (`VMPrimitiveOverridesDate`), and Durations when an extension method `asDateAndTime` is added to Magnitude.
 "
@@ -276,7 +276,7 @@ VMPrimitiveOverridesDateTest >> testAddMonthsAtTheEndsOfMonths [
 
 { #category : 'tests' }
 VMPrimitiveOverridesDateTest >> testCalendarOfDateAndTimes [
-	"DateAndTime>>#julianDayOffset and #dayMonthYearDo:, through what reads them"
+	"DateAndTime>>#dayMonthYearDo:, through what reads it, and what reads the julian day number"
 
 	self dateAndTimes , (self dates collect: [ :each | each start ]) do: [ :dateAndTime |
 		#( #julianDayOffset #julianDayNumber #year #month #dayOfMonth #dayOfYear #dayOfWeek #midnight #asDate ) do: [ :selector |
@@ -316,7 +316,7 @@ VMPrimitiveOverridesDateTest >> testOverridesArePresent [
 	self assert: (Date >> #addMonths:) package name equals: addMonths.
 	SystemVersion current major < 14 ifTrue: [
 		self assert: (DateAndTime >> #-) package name equals: subtraction ].
-	#( #+ #julianDayOffset #dayMonthYearDo: ) do: [ :selector |
+	#( #+ #dayMonthYearDo: ) do: [ :selector |
 		self assert: (DateAndTime >> selector) package name equals: 'VM-Plugins-Primitives-Overrides' ].
 	"the methods that the fast paths compute in place are Pharo's"
 	self assert: (Date lookupSelector: #respondsTo:) methodClass equals: Object.

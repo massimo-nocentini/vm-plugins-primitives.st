@@ -1,16 +1,6 @@
 Extension { #name : 'DateAndTime' }
 
 { #category : '*VM-Plugins-Primitives-Overrides' }
-DateAndTime >> julianDayOffset [
-	"Return the offset in julian days possibly introduced by the timezone offset"
-
-	"Override of Pharo's method (System-Time): the floor of a quotient by an Integer is // (Number>>#//, and the primitives of SmallInteger and LargeInteger), without the Fraction that / makes for most times of the day; when hidden, Pharo's code below, unchanged, runs"
-
-	VMPrimitiveOverrides hidden ifFalse: [ ^ seconds + self offset asSeconds // SecondsInDay ].
-	^ ((seconds + self offset asSeconds) / SecondsInDay) floor
-]
-
-{ #category : '*VM-Plugins-Primitives-Overrides' }
 DateAndTime >> dayMonthYearDo: aBlock [
 	"Return the value of executing block with the Gregorian Calender day, month and year as arguments,
 	as computed from my Julian Day Number, julianDayNumber.
