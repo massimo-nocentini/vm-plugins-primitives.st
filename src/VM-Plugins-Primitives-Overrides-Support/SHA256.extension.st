@@ -34,32 +34,49 @@ SHA256 >> hashReadStreamByPrimitive: aStream [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 SHA256 >> processBlockByPrimitive: aByteArray [
-	"Whether the UtilsPlugin (version 1.4) has hashed aByteArray, a block of 64 bytes, into my registers, as Pharo's SHA256>>#processBuffer: does (totals nil): only when I am exactly a SHA256, aByteArray exactly a ByteArray of 64, and my registers 8 distinct ThirtyTwoBitRegisters whose halves are SmallIntegers in 0..16rFFFF (as Pharo's code makes them: a register shared by two of my variables takes both sums, and halves out of range are computed otherwise by Pharo's rounds); false, having changed nothing, otherwise"
+	"Whether the UtilsPlugin (version 1.4) has hashed aByteArray, a block of 64 bytes, into my registers, as Pharo's SHA256>>#processBuffer: does (totals nil): only when I am exactly a SHA256, aByteArray exactly a ByteArray of 64, and my registers 8 distinct ThirtyTwoBitRegisters whose halves are SmallIntegers in 0..16rFFFF (as Pharo's code makes them: a register shared by two of my variables takes both sums, and halves out of range are computed otherwise by Pharo's rounds); false, having changed nothing, otherwise. The tests are written out on my variables: a loop over an Array of them costs a third of the time of a block in the WebAssembly VM"
 
-	| registers state |
+	| state |
 	(self class == SHA256 and: [ aByteArray class == ByteArray and: [ aByteArray size = 64 and: [ VMPrimitiveOverrides usesSHA256 ] ] ]) ifFalse: [ ^ false ].
-	registers := {
-		             totalA.
-		             totalB.
-		             totalC.
-		             totalD.
-		             totalE.
-		             totalF.
-		             totalG.
-		             totalH }.
 	state := WordArray new: 8.
-	1 to: 8 do: [ :i |
-		| register hi low |
-		register := registers at: i.
-		register class == ThirtyTwoBitRegister ifFalse: [ ^ false ].
-		hi := register hi.
-		low := register low.
-		"both in 0..16rFFFF exactly when their bitOr: is"
-		(hi class == SmallInteger and: [ low class == SmallInteger and: [ (hi bitOr: low) >= 0 and: [ (hi bitOr: low) <= 16rFFFF ] ] ]) ifFalse: [ ^ false ].
-		1 to: i - 1 do: [ :j | (registers at: j) == register ifTrue: [ ^ false ] ].
-		state at: i put: (hi bitShift: 16) + low ].
+	((self storeRegister: totalA into: state at: 1)
+		and: [ (self storeRegister: totalB into: state at: 2)
+		and: [ (self storeRegister: totalC into: state at: 3)
+		and: [ (self storeRegister: totalD into: state at: 4)
+		and: [ (self storeRegister: totalE into: state at: 5)
+		and: [ (self storeRegister: totalF into: state at: 6)
+		and: [ (self storeRegister: totalG into: state at: 7)
+		and: [ self storeRegister: totalH into: state at: 8 ] ] ] ] ] ] ]) ifFalse: [ ^ false ].
+	(totalA == totalB or: [ totalA == totalC or: [ totalA == totalD or: [ totalA == totalE or: [ totalA == totalF or: [ totalA == totalG or: [ totalA == totalH ] ] ] ] ] ]) ifTrue: [ ^ false ].
+	(totalB == totalC or: [ totalB == totalD or: [ totalB == totalE or: [ totalB == totalF or: [ totalB == totalG or: [ totalB == totalH ] ] ] ] ]) ifTrue: [ ^ false ].
+	(totalC == totalD or: [ totalC == totalE or: [ totalC == totalF or: [ totalC == totalG or: [ totalC == totalH ] ] ] ]) ifTrue: [ ^ false ].
+	(totalD == totalE or: [ totalD == totalF or: [ totalD == totalG or: [ totalD == totalH ] ] ]) ifTrue: [ ^ false ].
+	(totalE == totalF or: [ totalE == totalG or: [ totalE == totalH ] ]) ifTrue: [ ^ false ].
+	(totalF == totalG or: [ totalF == totalH ]) ifTrue: [ ^ false ].
+	totalG == totalH ifTrue: [ ^ false ].
 	(VMPrimitiveOverrides primSHA256: state bytes: aByteArray from: 1 to: 64) ifNil: [ ^ false ].
 	totals := nil.
-	1 to: 8 do: [ :i | (registers at: i) load: (state at: i) ].
+	totalA load: (state at: 1).
+	totalB load: (state at: 2).
+	totalC load: (state at: 3).
+	totalD load: (state at: 4).
+	totalE load: (state at: 5).
+	totalF load: (state at: 6).
+	totalG load: (state at: 7).
+	totalH load: (state at: 8).
+	^ true
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+SHA256 >> storeRegister: aRegister into: aWordArray at: index [
+	"Whether aRegister is a ThirtyTwoBitRegister whose halves are SmallIntegers in 0..16rFFFF, as Pharo's code makes them; then its value is stored at index of aWordArray"
+
+	| hi low |
+	aRegister class == ThirtyTwoBitRegister ifFalse: [ ^ false ].
+	hi := aRegister hi.
+	low := aRegister low.
+	"both in 0..16rFFFF exactly when their bitOr: is"
+	(hi class == SmallInteger and: [ low class == SmallInteger and: [ (hi bitOr: low) >= 0 and: [ (hi bitOr: low) <= 16rFFFF ] ] ]) ifFalse: [ ^ false ].
+	aWordArray at: index put: (hi bitShift: 16) + low.
 	^ true
 ]

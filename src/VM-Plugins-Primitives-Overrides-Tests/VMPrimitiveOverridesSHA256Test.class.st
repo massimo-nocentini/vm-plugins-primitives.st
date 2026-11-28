@@ -113,21 +113,24 @@ VMPrimitiveOverridesSHA256Test >> testErrorsAreThoseOfPharo [
 VMPrimitiveOverridesSHA256Test >> testForeignRegisters [
 	"Registers that Pharo's code does not make (halves out of 0..16rFFFF, one register in two variables) are left to Pharo's code, which computes them otherwise than SHA-256"
 
-	| block cases |
+	| block names pairs cases |
 	self skipWithoutPlugin.
 	block := self bytes: 64.
-	cases := {
+	names := #( totalA totalB totalC totalD totalE totalF totalG totalH ).
+	cases := OrderedCollection withAll: {
 		[ :sha | (sha instVarNamed: #totalD) byte1: 300 byte2: 300 byte3: 1 byte4: 1 ].
 		[ :sha | (sha instVarNamed: #totalA) byte1: 0 byte2: 0 byte3: 300 byte4: 1 ].
 		[ :sha | (sha instVarNamed: #totalH) byte1: 255 byte2: 255 byte3: 255 byte4: 256 ].
 		[ :sha | (sha instVarNamed: #totalC) byte1: 0 byte2: 0 byte3: -1 byte4: 0 ].
 		[ :sha | (sha instVarNamed: #totalE) byte1: -1 byte2: 0 byte3: 0 byte4: 0 ].
-		[ :sha | sha instVarNamed: #totalB put: (sha instVarNamed: #totalA) ].
-		[ :sha | sha instVarNamed: #totalH put: (sha instVarNamed: #totalA) ].
-		[ :sha | sha instVarNamed: #totalG put: (sha instVarNamed: #totalF) ].
 		"a copy is another register: the primitive hashes it"
 		[ :sha | sha instVarNamed: #totalB put: (sha instVarNamed: #totalA) copy ].
 		[ :sha | (sha instVarNamed: #totalB) byte1: 255 byte2: 255 byte3: 255 byte4: 255 ] }.
+	"every pair of variables sharing one register (the pairs first: a block in an inlined loop would see its last indices)"
+	pairs := OrderedCollection new.
+	1 to: 8 do: [ :i | i + 1 to: 8 do: [ :j | pairs add: { names at: i. names at: j } ] ].
+	cases addAll: (pairs collect: [ :pair | [ :sha | sha instVarNamed: pair second put: (sha instVarNamed: pair first) ] ]).
+	self assert: cases size equals: 35.
 	cases do: [ :each |
 		| outcome |
 		outcome := [ :sha :keep |
