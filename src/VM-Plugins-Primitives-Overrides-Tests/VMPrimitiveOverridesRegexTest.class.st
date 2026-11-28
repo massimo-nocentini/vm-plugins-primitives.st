@@ -326,7 +326,7 @@ VMPrimitiveOverridesRegexTest >> prefixProbes [
 
 { #category : 'tests' }
 VMPrimitiveOverridesRegexTest >> testPrefixMapSwitch [
-	"Building a matcher and matching (matches:, matchesPrefix:, matchesRegex:) run Pharo's code only: RxMatchOptimizer>>#prefixTester is Pharo's, and its block stays in the optimizer. A search (search:, copyWithRegex:) puts the block of usePrefixMap in its place only after 16 positions with more to try, also for a matcher built with Pharo's code, and not while VMPrimitiveOverrides hidden; a second search keeps it. When a prefix is not a Character below 256, that block is Pharo's: the same bytecodes"
+	"Building a matcher and matching (matches:, matchesPrefix:, matchesRegex:) run Pharo's code only: RxMatchOptimizer>>#prefixTester is Pharo's, and its block stays in the optimizer. A search (search:, copy:replacingMatchesWith:) puts the block of usePrefixMap in its place only after 16 positions with more to try (none on a text of 16 characters), also for a matcher built with Pharo's code, and not while VMPrimitiveOverrides hidden; a second search keeps it. When a prefix is not a Character below 256, that block is Pharo's: the same bytecodes"
 
 	| short long |
 	self assert: (RxMatchOptimizer >> #prefixTester) package name equals: 'Regex-Core'.
@@ -338,7 +338,7 @@ VMPrimitiveOverridesRegexTest >> testPrefixMapSwitch [
 			characters := (RxMatchOptimizer new initialize: (RxParser new parse: pattern) ignoreCase: ignoreCase) instVarNamed: 'prefixes'.
 			ignoreCase ifTrue: [ characters := characters collect: [ :each | each asUppercase ] ].
 			mappable := characters allSatisfy: [ :each | each asInteger < 256 ].
-			#( #matches: #matchesPrefix: #search: #copyHidden #searchHidden ) do: [ :use |
+			#( #matches: #matchesPrefix: #search: #copy: #copyHidden #searchHidden ) do: [ :use |
 				matcher := RxMatcher forString: pattern ignoreCase: ignoreCase.
 				optimizer := matcher instVarNamed: 'startOptimizer'.
 				block := optimizer instVarNamed: 'testBlock'.
@@ -347,6 +347,7 @@ VMPrimitiveOverridesRegexTest >> testPrefixMapSwitch [
 				use = #searchHidden ifTrue: [ self pharo: [ matcher search: long , long ] ].
 				(#( #matches: #matchesPrefix: ) includes: use) ifTrue: [ matcher perform: use with: long , long ].
 				use = #search: ifTrue: [ matcher search: short ].
+				use = #copy: ifTrue: [ matcher copy: short replacingMatchesWith: '' ].
 				self assert: (optimizer instVarNamed: 'testBlock') == block description: [ pattern , ' ' , use , ' replaced the block of Pharo''s prefixTester' ] ].
 			#( #search: #copy:replacingMatchesWith: #built ) do: [ :use |
 				| swapped |
