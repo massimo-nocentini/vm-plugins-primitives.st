@@ -240,14 +240,14 @@ VMPrimitiveOverridesRegexTest >> testImagePatterns [
 
 { #category : 'tests' }
 VMPrimitiveOverridesRegexTest >> testMicrodownParse [
-	"Microdown's documents parse to the same trees (compared as STON, without the debugId of their roots, a count of the parses)"
+	"Microdown's documents parse to the same trees (compared as STON, without the debugId of their roots, a count of the parses), or fail with the same error (the inline parser of Pharo 12 fails on the second document)"
 
 	| parser |
 	parser := Smalltalk globals at: #Microdown ifAbsent: [ ^ self skip: 'no Microdown' ].
 	self microdownTexts do: [ :text |
 		| pharo fast |
-		pharo := self withoutDebugIds: (self pharo: [ STON toString: (parser parse: text) ]).
-		fast := self withoutDebugIds: (STON toString: (parser parse: text)).
+		pharo := self pharo: [ self attempt: [ self withoutDebugIds: (STON toString: (parser parse: text)) ] ].
+		fast := self attempt: [ self withoutDebugIds: (STON toString: (parser parse: text)) ].
 		self assert: fast equals: pharo ]
 ]
 
