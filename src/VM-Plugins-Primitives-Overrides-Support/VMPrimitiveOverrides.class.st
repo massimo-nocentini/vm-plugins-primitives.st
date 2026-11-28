@@ -176,14 +176,14 @@ VMPrimitiveOverrides class >> implementorsChecks [
 VMPrimitiveOverrides class >> implementorsMinimum [
 	"The smallest number of behaviors for which implementorsOf:in:checks: calls the primitive: for fewer, the fixed cost of a call is more than the sends of Pharo's code (on Cog, whose sends are cheaper, more behaviors)"
 
-	^ ImplementorsMinimum ifNil: [ ImplementorsMinimum := Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 8 ] ]
+	^ ImplementorsMinimum ifNil: [ Smalltalk vm isRunningCogit ifTrue: [ 48 ] ifFalse: [ 8 ] ]
 ]
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> implementorsOf: aSelector in: behaviors checks: checks [
 	"What behaviors select: [ :class | class includesSelector: aSelector ] thenCollect: [ :class | class >> aSelector ] answers (SystemNavigation>>#allImplementorsOf:), sending the elements the same messages in the same order: through the primitive (OrderedCollection>>#implementorsOf:checks:) when behaviors is an OrderedCollection of at least implementorsMinimum elements, else by that very expression"
 
-	(behaviors class == OrderedCollection and: [ behaviors size >= self implementorsMinimum ]) ifTrue: [
+	(behaviors class == OrderedCollection and: [ behaviors size >= ImplementorsMinimum ]) ifTrue: [
 		^ behaviors implementorsOf: aSelector checks: checks ].
 	^ behaviors
 		  select: [ :class | class includesSelector: aSelector ]
@@ -244,13 +244,14 @@ VMPrimitiveOverrides class >> resetLookup [
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> updateLookup [
-	"Sets lookupChecks and implementorsChecks: the checks taken by resetLookup that verifyLookup found to hold, or nil when hidden or on a VM without a UtilsPlugin of version 1.4"
+	"Sets lookupChecks and implementorsChecks: the checks taken by resetLookup that verifyLookup found to hold, or nil when hidden or on a VM without a UtilsPlugin of version 1.4; and implementorsMinimum, for this VM (set before implementorsChecks, which implementorsOf:in:checks: needs)"
 
 	| use |
 	use := Hidden ~~ true and: [ LookupVerified notNil and: [ self hasLookup ] ].
+	ImplementorsMinimum := nil.
+	ImplementorsMinimum := self implementorsMinimum.
 	LookupChecks := use ifTrue: [ LookupVerified first ].
-	ImplementorsChecks := use ifTrue: [ LookupVerified last ].
-	ImplementorsMinimum := nil
+	ImplementorsChecks := use ifTrue: [ LookupVerified last ]
 ]
 
 { #category : 'lookup' }
