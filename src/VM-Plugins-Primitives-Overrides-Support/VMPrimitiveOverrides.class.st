@@ -10,6 +10,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
 - `ChunkReadStream>>#next` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`) and `#basicNextChunk` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` of `SourceFileArray` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`) and of `FilesSourcesManager` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`), behind `sourceCode` and `timeStamp`, keep the buffer of the read-only copy of the sources instead of discarding it before every read (`readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:`), and `SourceFile>>#getPreambleAt:`, behind `timeStamp`, looks for the `$!` in the buffer instead of refilling it at every byte it moves back (`SourceFile>>#preambleFromBufferAt:`): no primitive, the same answers;
+- `SHA256>>#hashStream:` (behind `SHA256 hashMessage:` and `HMAC`) and `#processBuffer:` let `primitive_sha256` of the `UtilsPlugin` (version 1.4) hash the blocks: those of a `ReadStream` on a ByteArray or a ByteString in one call, from its collection, the others one by one; the padding stays Pharo's (`processFinalBuffer:bitLength:`);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
 - `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
@@ -18,9 +19,9 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default, for the dates too (`VMPrimitiveDateOverrides class>>#hidden:`).
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing`, `hasSHA256` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), one with the blocks of SHA-256 (1.4), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`).
 
-Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back. Removing the extension `Integer>>#gcd:` alone (`MCMethodDefinition>>#unload`) leaves the `gcd:` of a LargeInteger, and so the arithmetic of Fractions with a LargeInteger part, raising a MessageNotUnderstood until Pharo's method is back.
+Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back. Removing the extension `Integer>>#gcd:` alone (`MCMethodDefinition>>#unload`) leaves the `gcd:` of a LargeInteger, and so the arithmetic of Fractions with a LargeInteger part, raising a MessageNotUnderstood until Pharo's method is back. Without `SHA256>>#hashStream:`, `SHA256 hashMessage:` and HMAC-SHA256 raise `SubclassResponsibility`.
 "
 Class {
 	#name : 'VMPrimitiveOverrides',
@@ -28,6 +29,7 @@ Class {
 	#classVars : [
 		'Base64Maps',
 		'GcdSmallBytes',
+		'HasSHA256',
 		'Hidden',
 		'Plugins',
 		'PluginsSession'
@@ -143,7 +145,7 @@ VMPrimitiveOverrides class >> primDecode: bytes from: start to: stop flags: flag
 VMPrimitiveOverrides class >> hasFloatPrinting [
 	"Whether the VM has a UtilsPlugin with primitive_printfloat (version 1.3 or later)"
 
-	^ self plugins at: #floatPrinting
+	^ self plugin: #floatPrinting
 ]
 
 { #category : 'switch' }
@@ -157,35 +159,45 @@ VMPrimitiveOverrides class >> gcdSmallBytes [
 VMPrimitiveOverrides class >> hasGcd [
 	"Whether the VM's LargeIntegers plugin has primDigitGcd"
 
-	^ self plugins at: #gcd
+	^ self plugin: #gcd
 ]
 
 { #category : 'plugins' }
 VMPrimitiveOverrides class >> hasNumberParsing [
 	"Whether the VM has a UtilsPlugin with primitive_parsenumber (version 1.3 or later)"
 
-	^ self plugins at: #numberParsing
+	^ self plugin: #numberParsing
 ]
 
 { #category : 'plugins' }
 VMPrimitiveOverrides class >> hasPrinting [
 	"Whether the VM has a UtilsPlugin with primitive_printinteger (version 1.2 or later)"
 
-	^ self plugins at: #printing
+	^ self plugin: #printing
+]
+
+{ #category : 'plugins' }
+VMPrimitiveOverrides class >> hasSHA256 [
+	"Whether the VM has a UtilsPlugin with primitive_sha256 (version 1.4 or later). The overrides of SHA256 ask it for every block: the answer of this session is kept in a class variable, which costs less than a lookup in plugins (on a VM without the primitive, Pharo's code would otherwise get slower); nil, in a session of the image older than the cache or one in which an older version of this package filled the cache, asks the VM again"
+
+	PluginsSession == Smalltalk session ifTrue: [ HasSHA256 ifNotNil: [ :answer | ^ answer ] ].
+	PluginsSession := nil.
+	self plugins.
+	^ HasSHA256
 ]
 
 { #category : 'plugins' }
 VMPrimitiveOverrides class >> hasSimdUTF [
 	"Whether the VM has the SimdUTFPlugin"
 
-	^ self plugins at: #SimdUTFPlugin
+	^ self plugin: #SimdUTFPlugin
 ]
 
 { #category : 'plugins' }
 VMPrimitiveOverrides class >> hasTimSort [
 	"Whether the VM has the TimSortPlugin"
 
-	^ self plugins at: #TimSortPlugin
+	^ self plugin: #TimSortPlugin
 ]
 
 { #category : 'loading' }
@@ -256,6 +268,15 @@ VMPrimitiveOverrides class >> initialize [
 ]
 
 { #category : 'plugins' }
+VMPrimitiveOverrides class >> plugin: aSymbol [
+	"The answer of plugins at aSymbol; when the cache of this session lacks aSymbol (an older version of this package filled it, and a newer one was loaded in the same session), the VM is asked again"
+
+	^ self plugins at: aSymbol ifAbsent: [
+		  PluginsSession := nil.
+		  self plugins at: aSymbol ifAbsent: [ false ] ]
+]
+
+{ #category : 'plugins' }
 VMPrimitiveOverrides class >> plugins [
 	"Which of the plugins the VM has, asked once per session: the name of a missing plugin's module would be looked up again by every call of its primitives"
 
@@ -267,7 +288,9 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #floatPrinting put: (1.5 primPrintMode: 1) = '1.5';
 			           at: #numberParsing put: ('1.5' readStream primNextNumberMode: 0 maxExponent: 0) = 1.5;
 			           at: #gcd put: (12 primDigitGcd: 18) = 6;
+			           at: #sha256 put: (self primSHA256: (WordArray new: 8) bytes: ByteArray new from: 1 to: 0) notNil;
 			           yourself.
+		HasSHA256 := Plugins at: #sha256.
 		PluginsSession := Smalltalk session ].
 	^ Plugins
 ]
@@ -285,6 +308,14 @@ VMPrimitiveOverrides class >> primBase64Encode: bytes from: start to: stop optio
 	"A new ByteString, the characters written into destOrNil, a status word (an Integer), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
 
 	<primitive: 'primitiveBase64Encode' module: 'SimdUTFPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primSHA256: state bytes: bytes from: start to: stop [
+	"state, a WordArray of 8 (the hash values H0 to H7 of SHA-256), updated by the compression function on the bytes start to stop of bytes (an object of bytes, read-only or not), (stop - start + 1) / 64 blocks of 64; or nil, state unchanged, when the primitive failed: another state, a read-only one, a range that is not whole blocks in bytes, or a VM whose UtilsPlugin is older than 1.4 (pharo-vm, docs/UtilsPlugin.md)"
+
+	<primitive: 'primitive_sha256' module: 'UtilsPlugin'>
 	^ nil
 ]
 
@@ -370,6 +401,13 @@ VMPrimitiveOverrides class >> updateGcd [
 				                 ifTrue: [ 8 ]
 				                 ifFalse: [ 0 ] ]
 		                 ifFalse: [ nil ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> usesSHA256 [
+	"Sent for every block of SHA-256: Hidden is read here, not by a send of hidden"
+
+	^ Hidden ~~ true and: [ self hasSHA256 ]
 ]
 
 { #category : 'switch' }

@@ -16,6 +16,38 @@ UtilsPluginPrimitiveTest class >> testParameters [
 		  yourself
 ]
 
+{ #category : 'helpers' }
+UtilsPluginPrimitiveTest >> compiledMethodOfBytes: n [
+	"A new CompiledMethod of n bytes in all (its header and literals included), as the VM's byteSizeOf: counts them"
+
+	| header bytes |
+	header := (Object >> #yourself) header.
+	bytes := n - ((Object >> #yourself) numLiterals + 1 * Smalltalk wordSize).
+	^ (CompiledMethod respondsTo: #basicNew:header:)
+		  ifTrue: [ CompiledMethod basicNew: bytes header: header ]
+		  ifFalse: [ CompiledMethod newMethod: bytes header: header ]
+]
+
+{ #category : 'tests' }
+UtilsPluginPrimitiveTest >> testCompiledMethodsAreNotBytes [
+	"The VM's isBytes is true for a CompiledMethod, which has no first indexable field (NULL): from version 1.4 the primitives that take objects of bytes refuse it (1.3 read, for a Knuth state wrote, from address 0: a crash natively)"
+
+	| parts method code random state |
+	parts := (UtilsPlugin info second copyAfterLast: $ ) substrings: '.'.
+	parts first asInteger * 1000 + parts second asInteger < 1004 ifTrue: [ ^ self skip: 'a UtilsPlugin older than 1.4 reads a CompiledMethod from address 0' ].
+	method := UtilsPluginPrimitiveTest >> #testStrtokFailures.
+	self assert: ('a b' primStrtok: method inclusive: false) isNil.
+	code := Object compiler compile: 'strtok: d inclusive: b <primitive: ''primitive_strtok_r'' module: ''UtilsPlugin'' error: ec> ^ { #failed. ec }'.
+	self assert: (code valueWithReceiver: method arguments: #( ' ' false )) equals: #( #failed #'bad receiver' ).
+	self assert: ('a b' primStrtok: ' ' inclusive: false) equals: #( 'a' 'b' ).
+	random := KnuthRandom seed: 1.
+	state := UtilsPlugin primKnuthState.
+	self assert: (self compiledMethodOfBytes: state first size) size equals: state first size.
+	self assert: (random primNext: { self compiledMethodOfBytes: state first size. state second copy. 1 }) isNil.
+	self assert: (random primNext: { state first copy. self compiledMethodOfBytes: state second size. 1 }) isNil.
+	self assert: (random primNext: state) isFloat
+]
+
 { #category : 'tests' }
 UtilsPluginPrimitiveTest >> testDeCasteljauFailures [
 
@@ -61,8 +93,8 @@ UtilsPluginPrimitiveTest >> testInfo [
 	info := UtilsPlugin info.
 	self assert: info size equals: 3.
 	self assert: info first equals: 1.
-	"1.2 adds primitive_printinteger, 1.3 primitive_printfloat and primitive_parsenumber, which VM-Plugins-Primitives-Overrides uses; this package works with all three"
-	self assert: (#( 'UtilsPlugin 1.1' 'UtilsPlugin 1.2' 'UtilsPlugin 1.3' ) includes: info second).
+	"1.2 adds primitive_printinteger, 1.3 primitive_printfloat and primitive_parsenumber, 1.4 primitive_sha256, which VM-Plugins-Primitives-Overrides uses; this package works with all four"
+	self assert: (#( 'UtilsPlugin 1.1' 'UtilsPlugin 1.2' 'UtilsPlugin 1.3' 'UtilsPlugin 1.4' ) includes: info second).
 	self assert: (#( 'native' 'emscripten' ) includes: info third)
 ]
 
