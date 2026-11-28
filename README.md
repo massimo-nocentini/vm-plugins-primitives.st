@@ -140,17 +140,19 @@ Metacello new
 | 100,000 `asNumber` of Integer printStrings | 60 → 18 | 259 → 43 |
 | `NumberParser` over a text of 100,000 tokens | 101 → 32 | 448 → 99 |
 | `sourceCode` of 35,649 methods (one class in 4), best of 3 | 642 → 294 | 2751 → 795 |
-| `gcd:` of a 41,263-bit and a 45,728-bit Integer, 10 times, with `//` and `\\` | 108 → 18 | 185 → 47 |
-| 20 `gcd:`s of 1,000-bit Integers | 1.46 → 0.25 | 3.03 → 0.28 |
-| 20 `gcd:`s of 50,000-bit Integers | 299 → 50 | 465 → 124 |
-| 10,000 `gcd:`s of a 300-bit Integer and a SmallInteger | 10.7 → 2.5 | 18.3 → 4.1 |
-| `1 / k` and `1 / (k + 1) / 2` summed as Fractions, k = 1 to 300 | 2.27 → 1.58 | 4.53 → 3.04 |
-| the harmonic sum of 3,000 terms as a Fraction | 16.8 → 12.3 | 29.9 → 21.8 |
-| 1,000 `gcd: 0` of a 50,000-bit Integer | 0.26 → 0.09 | 0.67 → 0.18 |
-| 100 `gcd:`s of 3 x and x, 50,000 bits | 0.71 → 0.42 | 1.00 → 1.04 |
-| `6000 factorial / 3000 factorial` | 4.70 → 4.66 | 9.88 → 9.51 |
-| 100,000 `gcd: 3` of 2^61 + 1 (on Cog Pharo's code both ways) | 10.1 → 11.4 | 48.2 → 37.4 |
-| 100,000 `(2 raisedTo: 61) + i / 3` | 51.6 → 52.4 | 112 → 102 |
+| `gcd:` of a 41,263-bit and a 45,728-bit Integer, 10 times, with `//` and `\\` | 108 → 18 | 196 → 40 |
+| 20 `gcd:`s of 1,000-bit Integers | 1.47 → 0.25 | 3.05 → 0.27 |
+| 20 `gcd:`s of 50,000-bit Integers | 299 → 50 | 478 → 111 |
+| 10,000 `gcd:`s of a 300-bit Integer and a SmallInteger | 10.8 → 2.8 | 19.0 → 4.5 |
+| `1 / k` and `1 / (k + 1) / 2` summed as Fractions, k = 1 to 300 | 2.29 → 1.63 | 4.53 → 3.07 |
+| the harmonic sum of 3,000 terms as a Fraction | 16.6 → 12.3 | 30.4 → 21.9 |
+| 1,000 `gcd: 0` of a 50,000-bit Integer | 0.26 → 0.09 | 0.67 → 0.13 |
+| 100 `gcd:`s of 3 x and x, 50,000 bits | 0.70 → 0.21 | 1.00 → 0.79 |
+| `6000 factorial / 3000 factorial`, the factorials computed before | 0.524 → 0.520 | 2.14 → 2.14 |
+| 100,000 `gcd: 3` of 2^61 + 1 | 10.2 → 5.0 | 47.8 → 25.3 |
+| 100,000 `gcd:` of 2^63 - 1 and 2^31 | 12.8 → 7.2 | 53 → 24 |
+| 100,000 `gcd:` of 2^63 - 1 and 123456789012345 | 48.6 → 24.5 | 109 → 31 |
+| 100,000 `(2 raisedTo: 61) + i / 3` | 50.2 → 45.7 | 112 → 99 |
 
 - **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
