@@ -309,6 +309,18 @@ VMPrimitiveOverridesSourcesTest >> testEndOfTheFile [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesSourcesTest >> testOverridesArePresent [
+	"The override of the image's version: SourceFileArray's in Pharo 12 and 13, FilesSourcesManager's in Pharo 14 and later"
+
+	self
+		assert: (SourceFiles class >> #readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:) package name
+		equals: (SystemVersion current major <= 13
+				 ifTrue: [ 'VM-Plugins-Primitives-Overrides-Pharo12' ]
+				 ifFalse: [ 'VM-Plugins-Primitives-Overrides-Pharo14' ]).
+	self assert: (SourceFile >> #getPreambleAt:) package name equals: 'VM-Plugins-Primitives-Overrides'
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesSourcesTest >> testPreamblesOfGeneratedFiles [
 	"getPreambleAt: at every position of generated files (before the first byte and past the last too), through buffers of several sizes, backwards and shuffled, compared with Pharo's code: the answer, its class, or the error, and the position of the binary stream after it"
 

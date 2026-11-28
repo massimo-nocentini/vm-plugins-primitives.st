@@ -1,8 +1,8 @@
 Extension { #name : 'SourceFileArray' }
 
-{ #category : '*VM-Plugins-Primitives-Overrides-SourceFileArray' }
+{ #category : '*VM-Plugins-Primitives-Overrides-Pharo12' }
 SourceFileArray >> readStreamAtFileIndex: index atPosition: position ifPresent: presentBlock ifAbsent: absentBlock [
-	"Override of Pharo's method (VM-Plugins-Primitives-Overrides-SourceFileArray): the buffer of the read-only stream is not discarded first (VMPrimitiveOverrides class>>#readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:, which takes the other steps of the code below): ZnBufferedReadStream>>#position: still discards it when position lies outside it, and the bytes inside it are those of the file, which is only appended to. Pharo's code below, unchanged, runs with VMPrimitiveOverrides hidden: true"
+	"Override of Pharo's method (VM-Plugins-Primitives-Overrides-Pharo12): the buffer of the read-only stream is not discarded first (VMPrimitiveOverrides class>>#readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:, which takes the other steps of the code below): ZnBufferedReadStream>>#position: still discards it when position lies outside it, and the bytes inside it are those of the file, which is only appended to. Pharo's code below, unchanged, runs with VMPrimitiveOverrides hidden: true"
 
    | queue stream rofa result file |
 
