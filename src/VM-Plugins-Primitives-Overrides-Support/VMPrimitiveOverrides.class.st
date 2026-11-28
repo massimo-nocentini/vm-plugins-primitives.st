@@ -17,7 +17,7 @@ Each override tries its primitive first, and runs Pharo's own code, unchanged, w
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
 - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), and one with the printing of Floats and the reading of numbers (1.3) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
 
-Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
+Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back.
 "
 Class {
 	#name : 'VMPrimitiveOverrides',
