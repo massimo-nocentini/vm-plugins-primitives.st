@@ -309,15 +309,94 @@ VMPrimitiveOverridesSourcesTest >> testEndOfTheFile [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesSourcesTest >> testKeepBufferSeeksOnlyInTheBuffer [
+	"Before a read, the stream under the buffer is set again to its own position only when the read starts in the buffer (as ZnBufferedReadStream>>#position: tests it), where #position: does not seek: outside it, #position: seeks anyway, and the stream under the buffer moves only once"
+
+	| bytes |
+	bytes := ((1 to: 100) collect: [ :each | each \\ 256 ]) asByteArray.
+	#( 0 10 37 ) do: [ :start |
+		(start - 2 to: start + 16 + 2) do: [ :target |
+			| counting buffered seeks inside |
+			counting := VMPrimitiveOverridesCountingReadStream on: bytes.
+			buffered := (ZnBufferedReadStream on: counting) sizeBuffer: 16; yourself.
+			buffered position: start; next.
+			seeks := counting seeks.
+			inside := target between: start and: start + 16.
+			buffered keepBufferFor: target.
+			self assert: counting seeks - seeks equals: (inside ifTrue: [ 1 ] ifFalse: [ 0 ]).
+			self assert: counting position equals: start + 16.
+			target >= 0 ifTrue: [
+				buffered position: target.
+				self assert: counting seeks - seeks equals: 1.
+				self assert: buffered position equals: target.
+				self assert: buffered upToEnd equals: (bytes copyFrom: (target + 1 min: bytes size + 1) to: bytes size) ] ] ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesSourcesTest >> testOverridesArePresent [
-	"The override of the image's version: SourceFileArray's in Pharo 12 and 13, FilesSourcesManager's in Pharo 14 and later"
+	"The override of the image's version: SourceFileArray's in Pharo 12 and 13, FilesSourcesManager's in Pharo 14 and later; in Pharo 12 and 13, ChunkReadStream>>#next is Pharo's; and no package VM-Plugins-Primitives-Overrides-Pharo13 (that of an earlier version, which held an override of #next for Pharo 14 and later and was loaded in Pharo 13 too)"
 
 	self
 		assert: (SourceFiles class >> #readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:) package name
 		equals: (SystemVersion current major <= 13
 				 ifTrue: [ 'VM-Plugins-Primitives-Overrides-Pharo12' ]
 				 ifFalse: [ 'VM-Plugins-Primitives-Overrides-Pharo14' ]).
-	self assert: (SourceFile >> #getPreambleAt:) package name equals: 'VM-Plugins-Primitives-Overrides'
+	self assert: (SourceFile >> #getPreambleAt:) package name equals: 'VM-Plugins-Primitives-Overrides'.
+	SystemVersion current major <= 13 ifTrue: [
+		self assert: (ChunkReadStream >> #next) package name equals: 'System-Sources'.
+		self assert: (ChunkReadStream >> #next) sourceCode equals: VMPrimitiveOverrides pharo12ChunkNextSource ].
+	self deny: (PackageOrganizer default hasPackage: 'VM-Plugins-Primitives-Overrides-Pharo13').
+	self deny: (MCWorkingCopy hasPackageNamed: 'VM-Plugins-Primitives-Overrides-Pharo13')
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSourcesTest >> testPharo13PackageForgotten [
+	"VMPrimitiveOverrides class>>#forgetPharo13Package, after a load over an earlier version: the package VM-Plugins-Primitives-Overrides-Pharo13 is kept while it holds a method, then removed with its working copy; in Pharo 12 and 13, ChunkReadStream>>#next, when that package holds it, is compiled again from Pharo's source in Pharo's protocol (here the method put there is Pharo's own, so that the chunks are read as before while the test runs)"
+
+	| name |
+	name := 'VM-Plugins-Primitives-Overrides-Pharo13'.
+	self deny: (PackageOrganizer default hasPackage: name).
+	[
+	"(without the package, Pharo would give its extension methods to VM-Plugins-Primitives-Overrides, the longest name it begins with)"
+	PackageOrganizer default ensurePackage: name.
+	self class compile: 'vmpoStaleMarker ^ 13' classified: '*' , name.
+	SystemVersion current major <= 13 ifTrue: [
+		ChunkReadStream compile: VMPrimitiveOverrides pharo12ChunkNextSource classified: '*' , name.
+		self assert: (ChunkReadStream >> #next) package name equals: name ].
+	self assert: (PackageOrganizer default hasPackage: name).
+	VMPrimitiveOverrides forgetPharo13Package.
+	self assert: (PackageOrganizer default hasPackage: name).
+	self assert: (self class >> #vmpoStaleMarker) package name equals: name.
+	SystemVersion current major <= 13 ifTrue: [
+		self assert: (ChunkReadStream >> #next) package name equals: 'System-Sources'.
+		self assert: (ChunkReadStream >> #next) protocolName asString equals: 'decorated'.
+		self assert: (ChunkReadStream >> #next) sourceCode equals: VMPrimitiveOverrides pharo12ChunkNextSource ].
+	self class removeSelector: #vmpoStaleMarker.
+	VMPrimitiveOverrides forgetPharo13Package.
+	self deny: (PackageOrganizer default hasPackage: name).
+	self deny: (MCWorkingCopy hasPackageNamed: name) ] ensure: [
+		(self class includesSelector: #vmpoStaleMarker) ifTrue: [ self class removeSelector: #vmpoStaleMarker ].
+		(SystemVersion current major <= 13 and: [
+			 (ChunkReadStream includesSelector: #next) not or: [ (ChunkReadStream >> #next) protocolName asString ~= 'decorated' ] ]) ifTrue: [
+			ChunkReadStream compile: VMPrimitiveOverrides pharo12ChunkNextSource classified: #decorated ].
+		VMPrimitiveOverrides forgetPharo13Package ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSourcesTest >> testPreamblesWithoutABang [
+	"Before a position with no $! before it, getPreambleAt: reads from the buffer too (SourceFile>>#preambleFromBufferAt: answers), what Pharo's loop reads then, and leaves the binary stream where it does"
+
+	| bytes file pharo |
+	bytes := self bytesOf: { 'abc é'. String cr. (String new: 1200 withAll: $y). (String with: (Character value: 16r20AC)) }.
+	(self directory / 'nobang.txt') binaryWriteStreamDo: [ :stream | stream nextPutAll: bytes ].
+	file := self sourceFileNamed: 'nobang.txt' readOnly: true.
+	pharo := self sourceFileNamed: 'nobang.txt' readOnly: true.
+	0 to: bytes size - 1 do: [ :position |
+		| answer |
+		answer := self answer: [ file preambleFromBufferAt: position ].
+		self deny: answer first isNil.
+		self assert: { answer. (file instVarNamed: #stream) wrappedStream position } equals: (self pharo: [ self preambleAnswersOf: pharo at: position ]) ].
+	self assert: (file preambleFromBufferAt: bytes size) isNil
 ]
 
 { #category : 'tests' }

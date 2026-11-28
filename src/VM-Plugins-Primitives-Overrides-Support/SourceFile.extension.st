@@ -1,11 +1,11 @@
 Extension { #name : 'SourceFile' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
-SourceFile >> keepBuffer [
-	"Sent instead of #discardBuffer before my stream moves (VMPrimitiveOverrides class>>#readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:): when my stream reads through a ZnBufferedReadStream, its buffer is kept, and the stream under it is set again to its own position (ZnBufferedReadStream>>#keepBuffer); else the buffer is discarded"
+SourceFile >> keepBufferFor: aPosition [
+	"Sent instead of #discardBuffer before my stream moves to aPosition (VMPrimitiveOverrides class>>#readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:): when my stream reads through a ZnBufferedReadStream, its buffer is kept, and the stream under it is set again to its own position when aPosition lies in the buffer (ZnBufferedReadStream>>#keepBufferFor:); else the buffer is discarded"
 
 	stream wrappedStream class == ZnBufferedReadStream ifFalse: [ ^ self discardBuffer ].
-	stream wrappedStream keepBuffer
+	stream wrappedStream keepBufferFor: aPosition
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
@@ -17,7 +17,7 @@ SourceFile >> nextChunkFromBuffer [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 SourceFile >> preambleFromBufferAt: startingPosition [
-	"What SourceFile>>#getPreambleAt: answers, read from the buffer of my stream when I am read only and my stream reads through a ZnBufferedReadStream (ZnBufferedReadStream>>#preambleBytesUpTo:), the bytes decoded by my stream's encoder; or nil, when Pharo's code must read it: when VMPrimitiveOverrides hidden, when I am not read only or my stream reads otherwise, when no byte from 0 to startingPosition is a $!, or when the file ends before startingPosition"
+	"What SourceFile>>#getPreambleAt: answers, read from the buffer of my stream when I am read only and my stream reads through a ZnBufferedReadStream (ZnBufferedReadStream>>#preambleBytesUpTo:), the bytes decoded by my stream's encoder; or nil, when Pharo's code must read it: when VMPrimitiveOverrides hidden, when I am not read only or my stream reads otherwise, or when the file ends before startingPosition"
 
 	VMPrimitiveOverrides hidden ifTrue: [ ^ nil ].
 	(self isReadOnly and: [ stream wrappedStream class == ZnBufferedReadStream ]) ifFalse: [ ^ nil ].

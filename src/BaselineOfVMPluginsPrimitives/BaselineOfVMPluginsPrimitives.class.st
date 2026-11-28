@@ -56,7 +56,8 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			group: 'CairoBenchmarks' with: #( 'VM-Plugins-Primitives-Cairo-Benchmarks' );
 			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' );
 			group: 'OverridesTests' with: #( 'VM-Plugins-Primitives-Overrides-Tests' );
-			group: 'default' with: #( 'Core' 'Tests' ) ].
+			group: 'default' with: #( 'Core' 'Tests' ).
+		spec postLoadDoIt: #overridesPostLoad ].
 	"ChunkReadStream's loop is #basicNextChunk in Pharo 12 and 13, #next in Pharo 14 and later; the sources are read by SourceFileArray in Pharo 12 and 13, by FilesSourcesManager in Pharo 14 and later"
 	spec for: #( #'pharo12.x' #'pharo13.x' ) do: [
 		spec
@@ -76,4 +77,12 @@ BaselineOfVMPluginsPrimitives >> cairoPluginPostLoad [
 
 	(Smalltalk globals at: #CairoPlugin ifAbsent: [ nil ]) ifNotNil: [ :c |
 		c refreshAfterLoad ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> overridesPostLoad [
+	"After a load: an image that had loaded an earlier version of the overrides, with the package VM-Plugins-Primitives-Overrides-Pharo13 (Pharo 13 and later; now VM-Plugins-Primitives-Overrides-Pharo12 covers Pharo 12 and 13, VM-Plugins-Primitives-Overrides-Pharo14 Pharo 14 and later), gets Pharo's ChunkReadStream>>#next back in Pharo 13, and loses that package once it is empty (VMPrimitiveOverrides class>>#forgetPharo13Package)"
+
+	(Smalltalk globals at: #VMPrimitiveOverrides ifAbsent: [ nil ]) ifNotNil: [ :c |
+		(c class canUnderstand: #forgetPharo13Package) ifTrue: [ c forgetPharo13Package ] ]
 ]

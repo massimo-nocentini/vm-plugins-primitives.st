@@ -1,10 +1,12 @@
 Extension { #name : 'ZnBufferedReadStream' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
-ZnBufferedReadStream >> keepBuffer [
-	"My buffer kept, the stream under me set again to its own position (SourceFile>>#keepBuffer): a file stream then forgets the end of the file it may have met (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek, even after the file has grown) and what it read ahead, so that reads past the end of my buffer see the bytes appended to the file since"
+ZnBufferedReadStream >> keepBufferFor: aPosition [
+	"Sent in place of #discardBuffer before I move to aPosition (SourceFile>>#keepBufferFor:). When aPosition lies in my buffer, as #position: tests it, #position: keeps my buffer, and the stream under me is set again here to its own position: a file stream then forgets an end of the file it may have met (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek, even after the file has grown) and what it read ahead, so that reads past the end of my buffer see the bytes appended to the file since. When aPosition lies outside it, #position: discards my buffer and sets the stream under me to aPosition, which does the same, so nothing is done here"
 
-	stream position: stream position
+	| bufferEnd |
+	bufferEnd := stream position.
+	(aPosition between: bufferEnd - limit and: bufferEnd) ifTrue: [ stream position: bufferEnd ]
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
@@ -61,7 +63,7 @@ ZnBufferedReadStream >> unread: aByte [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 ZnBufferedReadStream >> preambleBytesUpTo: stop [
-	"The bytes that SourceFile>>#getPreambleAt: reads from me for its startingPosition stop (a 0-based position): those after the last $! (byte 33) at or before stop, up to the byte at stop, and my position then after them, as Pharo's loop leaves it. The $! is looked for backwards in my buffer, over windows of 512 bytes (at most my buffer's size), and my buffer is filled at most once for each window: Pharo's loop moves back one byte at a time, and refills my buffer at every step before its start. Nil, my position anywhere (Pharo's loop sets it first), when no byte from 0 to stop is a $!, or when I end before stop"
+	"The bytes that SourceFile>>#getPreambleAt: reads from me for its startingPosition stop (a 0-based position): those after the last $! (byte 33) at or before stop, up to the byte at stop, and my position then after them, as Pharo's loop leaves it. The $! is looked for backwards in my buffer, over windows of 512 bytes (at most my buffer's size), and my buffer is filled at most once for each window: Pharo's loop moves back one byte at a time, and refills my buffer at every step before its start. When no byte from 0 to stop is a $!, the bytes that Pharo's loop reads then: it ends at -1, having read the byte at 0, and reads stop + 1 bytes from 1 (fewer when I end before). Nil, my position anywhere (Pharo's loop sets it first), when I end before stop"
 
 	| span high low start index |
 	stop < 0 ifTrue: [ ^ nil ].
@@ -81,7 +83,10 @@ ZnBufferedReadStream >> preambleBytesUpTo: stop [
 	index := high - start + 1.
 	[ index > (low - start) and: [ (buffer at: index) ~~ 33 ] ] whileTrue: [ index := index - 1 ].
 	index > (low - start) ] whileFalse: [
-		low = 0 ifTrue: [ ^ nil ].
+		low = 0 ifTrue: [
+			"no $!: Pharo's loop leaves the binary stream at 1"
+			self position: 1.
+			^ self next: stop + 1 ].
 		high := low - 1 ].
 	"the $! is at the position start + index - 1 of the file"
 	position := index + 1.

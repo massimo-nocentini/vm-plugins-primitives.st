@@ -153,6 +153,24 @@ VMPrimitiveOverridesChunkTest >> testFastPath [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesChunkTest >> testLanguageTags [
+	"A chunk followed by a ]lang[ tag: in Pharo 12 and 13, Pharo's ChunkReadStream>>#next reads the tag and its runs with the chunk (#parseLangTagFor:) and answers a WideString; in Pharo 14 and later, the tag is a chunk of its own. The same either way, through buffers of several sizes"
+
+	| bytes chunks |
+	bytes := self bytesOf: #( 'abc!]lang[(3)0!rest!' ).
+	#( 1 4 7 16 4096 ) do: [ :size |
+		chunks := self chunksOf: bytes bufferSize: size.
+		self assert: chunks equals: (self pharo: [ self chunksOf: bytes bufferSize: size ]).
+		SystemVersion current major <= 13
+			ifTrue: [
+				self assert: (chunks collect: [ :each | each first: 2 ]) asArray equals: {
+						{ 'abc'. WideString }.
+						{ 'rest'. ByteString } } ]
+			ifFalse: [
+				self assert: (chunks collect: [ :each | each first ]) asArray equals: #( 'abc' ']lang[(3)0' 'rest' ) ] ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesChunkTest >> testOverrideIsPresent [
 
 	| selector package |
