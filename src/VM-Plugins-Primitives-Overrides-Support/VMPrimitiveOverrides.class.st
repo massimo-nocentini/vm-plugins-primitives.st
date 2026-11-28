@@ -6,7 +6,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `MD5>>#initialize` copies its literal state, so that the `MD5Plugin` can update it (Pharo's literal is read-only and shared by every instance);
 - `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printStringBase:length:padded:`, `printPaddedWith:to:` and the printing of LargeIntegers) and `#printStringBase:nDigits:` let `primitive_printinteger` of the `UtilsPlugin` (version 1.2) write the characters; `printStringBase:nDigits:` also puts Characters with `at:put:` (Pharo's `byteAt:put:` of a Character fails its primitive on every digit);
 - `Float>>#printOn:base:` (behind `printOn:` and `displayString`), `Number>>#printStringBase:` (behind `printString` of Floats) and `Float>>#absPrintExactlyOn:base:` (behind `storeOn:`) let `primitive_printfloat` of the `UtilsPlugin` (version 1.3) write the shortest digits of a Float in base 10 with Pharo's layout, when the policy is the exact one;
-- `NumberParser>>#nextNumber` (behind `Number readFrom:`, `String>>#asNumber` and the literals of the compiler), `#nextIntegerBase:` and `#nextIntegerBase:ifFail:` (behind `Integer readFrom:`) let `primitive_parsenumber` of the `UtilsPlugin` (version 1.3) read the decimal SmallIntegers and Floats of a ReadStream on a ByteString;
+- `NumberParser>>#nextNumber` (behind the literals of the compiler and `NumberParser parse:`), `#nextIntegerBase:` and `#nextIntegerBase:ifFail:`, and before them `Number class>>#readFrom:` (behind `String>>#asNumber` and `Float readFrom:`), `#readFrom:ifFail:`, `Integer class>>#readFrom:base:` (behind `Integer readFrom:`) and `#readFrom:ifFail:` let `primitive_parsenumber` of the `UtilsPlugin` (version 1.3) read the decimal SmallIntegers and Floats of a ByteString or of a ReadStream on one;
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
 
@@ -207,6 +207,17 @@ VMPrimitiveOverrides class >> primTimSortInfo [
 	"An Array describing the TimSortPlugin, or nil without it"
 
 	<primitive: 'primitiveInfo' module: 'TimSortPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'reading' }
+VMPrimitiveOverrides class >> readNumber: aStringOrStream mode: mode [
+	"The number at the start of aStringOrStream, a ByteString or a ReadStream (exactly) on one, as NumberParser reads it (mode 0, nextNumber with the setting maxExponent; mode 1, nextIntegerBase: 10), the stream left after it, when the UtilsPlugin reads it (ReadStream>>#primNextNumberMode:maxExponent:); else nil, the stream unchanged"
+
+	| class |
+	class := aStringOrStream class.
+	class == ByteString ifTrue: [ ^ aStringOrStream readStream primNextNumberMode: mode maxExponent: NumberParser maxExponent ].
+	class == ReadStream ifTrue: [ ^ aStringOrStream primNextNumberMode: mode maxExponent: NumberParser maxExponent ].
 	^ nil
 ]
 

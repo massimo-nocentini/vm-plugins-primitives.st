@@ -4,7 +4,7 @@ The Smalltalk side of two plugins of the Pharo VM (Pharo 12 to 15):
 
 - the **UtilsPlugin**: five small features in C, each with a Smalltalk twin that answers the same bits when the VM has no plugin;
 - the **CairoPlugin**: Athens drawing through cairo with named primitives instead of the callouts of the FFI, opt-in (see [CairoPlugin](#cairoplugin));
-- **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, MD5Plugin, Matrix2x3Plugin), opt-in (see [Overrides](#overrides)).
+- **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, MD5Plugin, Matrix2x3Plugin, ZipPlugin, and the UtilsPlugin's printing and reading of numbers), opt-in (see [Overrides](#overrides)).
 
 ```smalltalk
 Metacello new
@@ -88,7 +88,7 @@ CairoPlugin counters.			"the cairo calls made by the plugin, by function"
 
 ## Overrides
 
-The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces seventeen methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
+The package `VM-Plugins-Primitives-Overrides` (group `Overrides`; its tests `OverridesTests`) replaces twenty-seven methods of Pharo with versions that try a primitive of the VM of [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm) first. The methods it replaces are the same in Pharo 12, 13, 14 and 15.
 
 The group loads `VM-Plugins-Primitives-Overrides-Support` first: `VMPrimitiveOverrides` and the new methods that the overrides send. Each override then works as soon as it is compiled, which matters because the compiler itself prints integers and sorts.
 
@@ -106,6 +106,8 @@ Metacello new
 | `ZnBase64Encoder>>#encode:`, `#decode:` | Encoding and decoding go through the SimdUTFPlugin when the configuration and the input are ones SimdUTF answers exactly as Zinc does (this covers `base64Encoded` and `base64Decoded`). |
 | `MD5>>#initialize` | Copies its literal state. Pharo's literal is read-only and shared, and with an MD5Plugin every hash fails. |
 | `SmallInteger>>#printStringBase:` (behind `printString`), `#printOn:base:length:padded:` (behind `printOn:`, `printPaddedWith:to:` and the printing of LargeIntegers), `#printStringBase:nDigits:` | The UtilsPlugin writes the characters (`primitive_printinteger`, version 1.2 of the plugin). Without it, Pharo's code runs; there, `printStringBase:nDigits:` stores the digits with `at:put:`, because Pharo's `byteAt:put:` of a Character fails its primitive for every digit. |
+| `Float>>#printOn:base:` (behind `printOn:` and `displayString`), `Number>>#printStringBase:` (behind `printString` of Floats), `Float>>#absPrintExactlyOn:base:` (behind `storeOn:`) | In base 10, with the exact policy of `FloatPrintPolicy` (the default), the UtilsPlugin writes the Float (`primitive_printfloat`, version 1.3): the shortest digits that read back as the Float, chosen as Pharo's Burger-Dybvig method chooses them (a tie rounds up), and Pharo's layout (`0.001`, `123.0`, `1.0e-5`, `-0.0`). Infinities, NaNs, other bases and other policies run Pharo's code. |
+| `NumberParser>>#nextNumber` (behind the literals of the compiler and `NumberParser parse:`), `#nextIntegerBase:`, `#nextIntegerBase:ifFail:`, `Number class>>#readFrom:` (behind `String>>#asNumber` and `Float readFrom:`), `#readFrom:ifFail:`, `Integer class>>#readFrom:base:` (behind `Integer readFrom:`), `#readFrom:ifFail:` | From a ByteString or a `ReadStream` on one, the UtilsPlugin reads decimal SmallIntegers and Floats (`primitive_parsenumber`, version 1.3), correctly rounded, and leaves the stream where Pharo's code would. It refuses, and Pharo's code reads, radixes (`16rFF`), scales (`1.5s2`), `_` separators (read by Pharo 13 to 15, not by 12), negative exponents without a fraction (`1e-5`), Integers beyond SmallInteger, subnormal and out-of-range Floats, and the decimals too close to a tie of two Floats. |
 | `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:`, `ZipEncoder>>#privateSendBlock:with:with:with:` | Each names its primitive of the ZipPlugin again, before Pharo's own code (gzip, zlib, zip archives, PNG, `.mcz`). Pharo 12 to 14 have these pragmas already, and their methods are the same. Pharo 15 removed the pragmas and the method of `ZipWriteStream`, whose override sends `super`. The plugin is built into pharo-vm's WebAssembly VMs, and natively only with `FEATURE_PLUGIN_ZIP=ON`. |
 | `MatrixTransform2x3>>#isPureTranslation` | Its Smalltalk code compares the cells that the Matrix2x3Plugin compares. Pharo's swaps `a21` and `a22`, so without the plugin even the identity is not a translation. |
 
@@ -113,9 +115,9 @@ Metacello new
   - The sorts are stable, as Pharo's merge sort is.
   - One difference: `reSort` keeps equal but not identical elements (`1` and `1.0`) in their order, where Pharo's quicksort may swap them.
   - Base64 decoding takes the fast path only for characters of the alphabet, with white space only between quads and padding only at the end, because Zinc skips white space only between quads and SimdUTF anywhere.
-- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code (for `printStringBase:nDigits:`, with `at:put:`). The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, and base64 under 17 configurations of the encoder, including corrupted inputs.
-  - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF` and `hasPrinting` tell whether the VM has the plugins, and a UtilsPlugin that prints. The answer is asked once per session.
-- **Speed** in milliseconds, with Pharo 15, Pharo's code → the override, median of 5 runs:
+- **`VMPrimitiveOverrides hidden: true`** makes every override run Pharo's code (for `printStringBase:nDigits:`, with `at:put:`). The tests use it to compare both ways on generated inputs: sorts of numbers, of strings, and of mixtures the plugin refuses, base64 under 17 configurations of the encoder, including corrupted inputs, 4,272 Floats printed in 12 ways (bit patterns of every exponent, subnormals, powers of two and their neighbours, a tie, both signs), and 5,443 strings read by 16 readers (cases of the grammar, printStrings of Floats and Integers, decimals near the ties of two Floats), compared by value, class, the bits of Floats, and where the streams are left.
+  - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin that prints integers (1.2), and one that prints Floats and reads numbers (1.3). The answer is asked once per session.
+- **Speed** in milliseconds, with Pharo 15, Pharo's code → the override, median of 5 runs (of 7 for Floats and the reading of numbers):
 
 | | Cog (native) | WebAssembly (node) |
 |---|---|---|
@@ -128,6 +130,12 @@ Metacello new
 | 100,000 `printString` | 23 → 13 | 100 → 26 |
 | 100,000 `printStringBase: 16` | 28 → 11 | 127 → 23 |
 | 100,000 `printStringBase: 10 nDigits: 8` (stock Pharo → the override) | 48 → 13 | 166 → 27 |
+| 100,000 Float `printString` (`i / 7.0`) | 153 → 16 | 758 → 45 |
+| 100,000 Float `printString` (random bit patterns) | 4230 → 19 | 7204 → 50 |
+| 100,000 Float `printOn:` into one stream | 150 → 32 | 686 → 88 |
+| 100,000 `asNumber` of Float printStrings | 189 → 21 | 826 → 48 |
+| 100,000 `asNumber` of Integer printStrings | 60 → 18 | 259 → 43 |
+| `NumberParser` over a text of 100,000 tokens | 101 → 32 | 448 → 99 |
 
 - **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.

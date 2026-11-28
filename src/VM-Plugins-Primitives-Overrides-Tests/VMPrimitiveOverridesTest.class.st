@@ -194,6 +194,11 @@ VMPrimitiveOverridesTest >> outcomesOfReading: aString [
 		  [ :s | | rs | rs := s readStream. { Number readFrom: rs ifFail: [ #failed ]. rs position } ].
 		  [ :s | | rs | rs := s readStream. { Integer readFrom: rs. rs position. rs upToEnd } ].
 		  [ :s | | rs | rs := s readStream. { Integer readFrom: rs ifFail: [ #failed ]. rs position } ].
+		  [ :s | { Integer readFrom: s. Integer readFrom: s ifFail: [ #failed ]. Integer readFrom: s base: 10 } ].
+		  [ :s | | rs | rs := s readStream. { Integer readFrom: rs base: 16. rs position } ].
+		  [ :s | | rs | rs := s readStream. { (NumberParser on: rs) nextNumber. rs position } ].
+		  [ :s | | rs | rs := s readStream. { (NumberParser on: rs) nextIntegerBase: 10. rs position } ].
+		  [ :s | | rs | rs := s readStream. { (NumberParser on: rs) nextIntegerBase: 10 ifFail: [ #failed ]. rs position } ].
 		  [ :s | | rs | rs := s readStream. { NumberParser parse: rs onError: [ :message :position | { message. position } ]. rs position } ].
 		  [ :s | | rs | rs := s readStream. { Float readFrom: rs. rs position } ].
 		  [ :s | | rs | rs := ('xy' , s , 'z') readStream. rs skip: 2. { Number readFrom: rs. rs position } ].
@@ -386,6 +391,14 @@ VMPrimitiveOverridesTest >> testNumberReading [
 		pharo := self pharo: [ self outcomesOfReading: string ].
 		fast with: pharo do: [ :a :b |
 			self assert: a = b description: [ string printString , ' read as ' , a printString , ', by Pharo''s code as ' , b printString ] ] ].
+	"the setting maxExponent"
+	#( '1.5e3' '1.5e4' '1e3' '1e4' '0e9' '-2.5d-3' '2.5q-4' ) do: [ :string |
+		| maximum |
+		maximum := NumberParser maxExponent.
+		[ NumberParser maxExponent: 3.
+		self
+			assert: (self outcomesOfReading: string)
+			equals: (self pharo: [ self outcomesOfReading: string ]) ] ensure: [ NumberParser maxExponent: maximum ] ].
 	"the literals of the compiler"
 	#( '#(1.5e3 2r101 -7 1.0e-5 3s2 16rFF 1e2 0.1 -0.0 123456789012345678901234567890 1.0e-310 2.5e-3)' '1_000' '3 + 4.5e1' '1e' '2r' ) do: [ :source |
 		self
@@ -428,6 +441,7 @@ VMPrimitiveOverridesTest >> testOverridesArePresent [
 	   #( ZnBase64Encoder encode: ) #( ZnBase64Encoder decode: ) #( MD5 initialize ) #( SmallInteger printStringBase:nDigits: ) #( SmallInteger printStringBase: )
 	   #( SmallInteger printOn:base:length:padded: ) #( Float printOn:base: ) #( Float absPrintExactlyOn:base: ) #( Number printStringBase: )
 	   #( NumberParser nextNumber ) #( NumberParser nextIntegerBase: ) #( NumberParser nextIntegerBase:ifFail: )
+	   #( 'Number class' readFrom: ) #( 'Number class' readFrom:ifFail: ) #( 'Integer class' readFrom:base: ) #( 'Integer class' readFrom:ifFail: )
 	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
 	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
 	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: ) ) do: [ :each |
