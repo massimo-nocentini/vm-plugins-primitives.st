@@ -1,7 +1,7 @@
 "
 I check the overrides of the arithmetic of dates (`Timespan>>#-`, `DateAndTime>>#-` in Pharo 12 and 13, `Date>>#addDays:`, `Date>>#addMonths:`, `DateAndTime>>#+` and `#dayMonthYearDo:`): each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. They need no plugin, so nothing is skipped.
 
-The answers are compared by `fingerprintOf:`: the class, and for Timespans, DateAndTimes and Durations every variable, recursively, and whether the offset of the answer is the very object of the receiver's; errors by their classes. The inputs are random days of the years 1 to 3000 and days around the ends of the range of the fast paths (the year 1, the julian day 1e9) and outside it (before the year 1, at the julian days of the year -4713, beyond 1e9), at offsets of whole hours, of seconds, of more than a day, with nanoseconds; starts that are not midnights; counts of days and months small, large, beyond the range, LargeIntegers, Fractions, Floats and nil; and every kind of operand of `-`: Dates, DateAndTimes, Durations, Timespans, Months, Weeks, Years, Schedules, numbers of every class of Pharo, nil, strings, proxies (`VMPrimitiveOverridesDateProxy`), a class of a user that understands `asDateAndTime` (`VMPrimitiveOverridesTimestamp`), a subclass of Date (`VMPrimitiveOverridesDate`), and Durations and numbers when an extension method `asDateAndTime` is added to Magnitude; and of `DateAndTime>>#+`: Durations, numbers, Dates, Months, nil, proxies, and an object whose `asDuration` is a proxy.
+The answers are compared by `fingerprintOf:`: the class, and for Timespans, DateAndTimes and Durations every variable, recursively, and whether the offset of the answer is the very object of the receiver's; errors by their classes. The inputs are random days of the years 1 to 3000 and days around the ends of the range of the fast paths (the year 1, the julian day 1e9) and outside it (before the year 1, at the julian days of the year -4713, beyond 1e9), at offsets of whole hours, of seconds, of more than a day, with nanoseconds; starts that are not midnights; counts of days and months small, large, beyond the range, LargeIntegers, Fractions, Floats and nil; and every kind of operand of `-`: Dates, DateAndTimes, Durations, Timespans, Months, Weeks, Years, Schedules, numbers of every class of Pharo, nil, strings, proxies (`VMPrimitiveOverridesDateProxy`), a class of a user that understands `asDateAndTime` (`VMPrimitiveOverridesTimestamp`), a subclass of Date (`VMPrimitiveOverridesDate`), a subclass of Duration (`VMPrimitiveOverridesDuration`), and Durations and numbers when an extension method `asDateAndTime` is added to Magnitude; and of `DateAndTime>>#+`: Durations, a subclass of Duration, numbers, Dates, Months, nil, proxies, and an object whose `asDuration` is a proxy.
 
 Since the answers are the same either way, `testFastPathsRun` checks that the helpers of the fast paths do answer for the days of the years 1 to 3000 and, for `addMonths:`, for every day and Integer count (a comparison of Pharo's code with itself would pass too), `testHelpersOutOfTheRange` that they leave the other days and counts to Pharo's code, `testSwitch` that `VMPrimitiveDateOverrides class>>#active`, which the overrides of dates read, follows `VMPrimitiveOverrides hidden:`, and `testDatesStandAlone` that the packages of dates need no method of the other packages but `VMPrimitiveOverrides class>>#hidden`, so that loading an older version of those leaves the dates working.
 "
@@ -180,6 +180,7 @@ VMPrimitiveOverridesDateTest >> operandsOfSubtraction [
 		  (VMPrimitiveOverridesDateProxy on: date).
 		  (VMPrimitiveOverridesDateProxy on: dateAndTime).
 		  (VMPrimitiveOverridesDateProxy on: 2 hours).
+		  (VMPrimitiveOverridesDuration seconds: 3607 nanoSeconds: 11).
 		  (VMPrimitiveOverridesTimestamp on: dateAndTime).
 		  (VMPrimitiveOverridesDate starting: dateAndTime) }
 ]
@@ -311,6 +312,8 @@ VMPrimitiveOverridesDateTest >> testDateAndTimePlus [
 		            (Timespan starting: DateAndTime now duration: 5 hours).
 		            (VMPrimitiveOverridesDateProxy on: 2 hours).
 		            (VMPrimitiveOverridesDateProxy on: (Date year: 2021 month: 3 day: 7)).
+		            (VMPrimitiveOverridesDuration seconds: 86400 * 2 + 7 nanoSeconds: 999).
+		            (VMPrimitiveOverridesDuration seconds: -3600 nanoSeconds: -5).
 		            (VMPrimitiveOverridesTimestamp on: (DateAndTime year: 2022 month: 11 day: 30 hour: 13 minute: 14 second: 15 offset: 2 hours)) }.
 	self dateAndTimes do: [ :dateAndTime |
 		operands do: [ :operand | self assertSameAnswer: [ :each | each + operand ] for: dateAndTime ] ]
