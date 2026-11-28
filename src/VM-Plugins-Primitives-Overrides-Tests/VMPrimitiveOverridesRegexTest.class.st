@@ -1,0 +1,312 @@
+"
+I check the overrides of the regex matcher (`RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:`): every answer of the API of `RxMatcher` (matches, prefixes, searches, subexpressions and the positions of the markers, `matchesIn:`, `matchingRangesIn:`, copies with replaced or translated matches, splits, streams), and of the regex methods of String, is the one of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`. The patterns are those of the image's methods and of its tests, the delimiters of Microdown, and random ones; the texts are class comments, the strings of those methods, Microdown documents and random strings. The Microdown documents are also parsed both ways, and their trees compared. The overrides need no plugin: nothing is skipped.
+"
+Class {
+	#name : 'VMPrimitiveOverridesRegexTest',
+	#superclass : 'TestCase',
+	#category : 'VM-Plugins-Primitives-Overrides-Tests',
+	#package : 'VM-Plugins-Primitives-Overrides-Tests'
+}
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> assertSame: pattern on: texts [
+	"Assert that both ways answer the same to pattern, case sensitive and not, on each of texts"
+
+	#( false true ) do: [ :ignoreCase |
+		texts do: [ :text |
+			| pharo fast |
+			pharo := self pharo: [ self signatureOf: pattern ignoreCase: ignoreCase on: text ].
+			fast := self signatureOf: pattern ignoreCase: ignoreCase on: text.
+			self
+				assert: fast = pharo
+				description: [ 'regex ' , pattern printString , ' ignoreCase ' , ignoreCase printString , ' on ' , (text first: (text size min: 60)) printString , ': ' , fast printString , ' instead of ' , pharo printString ] ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> attempt: aBlock [
+	"The value of aBlock, or the class and the text of its error"
+
+	^ aBlock
+		  on: Error
+		  do: [ :error | error return: { #error. error class name. error messageText asString } ]
+]
+
+{ #category : 'running' }
+VMPrimitiveOverridesRegexTest >> defaultTimeLimit [
+
+	^ 15 minutes
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> imagePatterns [
+	"The strings that are valid regexes among the literals of the methods that send the regex methods (except those of Regex-Core itself), of the tests of Regex-Core, and the delimiters of Microdown, its regex of all the delimiters and its regexNot:"
+
+	| patterns |
+	patterns := Set new.
+	#( #asRegex #asRegexIgnoringCase #matchesRegex: #matchesRegexIgnoringCase: #copyWithRegex:matchesReplacedWith: #copyWithRegex:matchesTranslatedUsing: #allRangesOfRegexMatches: #regex:matchesDo: #regex:matchesCollect: #allRegexMatches: #prefixMatchesRegex: #prefixMatchesRegexIgnoringCase: #forString: #forString:ignoreCase: #matchesIn: #matchingRangesIn: #search: )
+		do: [ :selector |
+			(SystemNavigation default allSendersOf: selector) do: [ :method |
+				method methodClass package name = 'Regex-Core' ifFalse: [ patterns addAll: (self patternsIn: method) ] ] ].
+	(PackageOrganizer default packageNamed: 'Regex-Core-Tests' ifAbsent: [ nil ]) ifNotNil: [ :package |
+		package methods do: [ :method | patterns addAll: (self patternsIn: method) ] ].
+	(Smalltalk globals at: #MicInlineDelimiter ifAbsent: [ nil ]) ifNotNil: [ :delimiter |
+		| each |
+		each := delimiter all collect: [ :one | one markupAsRegex ].
+		patterns addAll: each.
+		patterns add: (each joinUsing: '|').
+		#( 'ab' '**' '`' ) do: [ :string | patterns add: (delimiter regexNot: string) ] ].
+	^ (patterns select: [ :each | self isRegex: each ]) asSortedCollection asArray
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> imageTexts [
+	"Texts of at most 1500 characters (the regexes of the image that repeat groups match in a time quadratic in the length of the text, both ways): the comments of 16 classes of the image, spread over those of 20 to 1500 characters, the literal strings of the methods of imagePatterns, and the first pieces of the Microdown documents of microdownTexts"
+
+	| comments strings |
+	comments := ((Smalltalk allClasses select: [ :each | each comment notNil and: [ each comment size between: 20 and: 1500 ] ])
+		             asSortedCollection: [ :a :b | a name <= b name ]) asArray.
+	comments := (1 to: comments size by: (comments size // 16 max: 1)) collect: [ :index | (comments at: index) comment ].
+	strings := String new writeStream.
+	self imagePatterns do: [ :each | strings nextPutAll: each; cr; lf ].
+	^ comments , (self pieces: strings contents) , (self microdownTexts flatCollect: [ :each | (self pieces: each) first: ((self pieces: each) size min: 4) ])
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> isRegex: aString [
+
+	^ [
+	  RxParser new parse: aString.
+	  true ]
+		  on: Error
+		  do: [ :error | error return: false ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> microdownTexts [
+	"Microdown documents: the comments of the classes of Microdown (Microdown's own documentation), as one document, and a document of every construct that its inline parser takes"
+
+	| comments |
+	comments := String new writeStream.
+	(PackageOrganizer default packageNamed: 'Microdown' ifAbsent: [ nil ]) ifNotNil: [ :package |
+		(package definedClasses asSortedCollection: [ :a :b | a name <= b name ]) do: [ :each |
+			comments nextPutAll: '# '; nextPutAll: each name; cr; cr; nextPutAll: (each comment ifNil: [ '' ]); cr; cr ] ].
+	^ {
+		  comments contents.
+		  ('# Title *it* **bold** `code` ~strike~
+- item *a* **b** [link](http://x.y/z) _u_ __bb__
+- ![figure](file://a.png) {{raw}} {!c!} $x^2$ <br>
+1. one *@anchor@* http://pharo.org)  @*ref*@ %comment
+para \*escaped\* **unclosed *mixed* `a`b` [x](y) **' ) } select: [ :each | each notEmpty ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> pieces: aString [
+	"aString cut, at line ends, into pieces of about 1000 characters, at most 1500"
+
+	| pieces piece |
+	pieces := OrderedCollection new.
+	piece := String new writeStream.
+	aString lines do: [ :line |
+		piece nextPutAll: (line first: (line size min: 1400)); cr.
+		piece position >= 1000 ifTrue: [
+			pieces add: piece contents.
+			piece := String new writeStream ] ].
+	piece position > 0 ifTrue: [ pieces add: piece contents ].
+	^ pieces asArray
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> pharo: aBlock [
+	"The value of aBlock when the overrides run Pharo's code"
+
+	| hidden |
+	hidden := VMPrimitiveOverrides hidden.
+	VMPrimitiveOverrides hidden: true.
+	^ aBlock ensure: [ VMPrimitiveOverrides hidden: hidden ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> patternsIn: aCompiledMethod [
+
+	^ aCompiledMethod literals select: [ :each | each isString and: [ each isSymbol not and: [ each size between: 1 and: 400 ] ] ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> randomPattern: random depth: depth [
+	"A random regex and whether it can match the empty string: atoms (characters, classes, escapes, anchors, groups, lookaheads), quantified only when they cannot match the empty string (Rx loops forever on those), with {m,n} only for an atom that is not a group (Rx builds {m,n} by copying the chain of links of the atom, and loops forever on a group with * or + inside, which is a cycle), concatenated and alternated"
+
+	| branches nullable |
+	branches := (1 to: (random nextInteger: 2)) collect: [ :b |
+		            | pieces |
+		            pieces := (1 to: (random nextInteger: 3)) collect: [ :p | self randomPiece: random depth: depth ].
+		            { (String streamContents: [ :stream | pieces do: [ :each | stream nextPutAll: each first ] ]). (pieces allSatisfy: [ :each | each last ]) } ].
+	nullable := branches anySatisfy: [ :each | each last ].
+	^ { ((branches collect: [ :each | each first ]) joinUsing: '|'). nullable }
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> randomPiece: random depth: depth [
+
+	| atom kind quantifier |
+	kind := random nextInteger: (depth > 0 ifTrue: [ 12 ] ifFalse: [ 9 ]).
+	atom := kind <= 4
+		        ifTrue: [ { (#( 'a' 'b' 'c' 'ab' 'A' ' ' '\.' '1' ) at: (random nextInteger: 8)). false } ]
+		        ifFalse: [
+			        kind <= 7
+				        ifTrue: [ { (#( '.' '[ab]' '[^a]' '[a-c]' '\w' '\d' '\s' '\W' '[[:alpha:]]' ':isVowel:' '[^[:space:]]' ) at: (random nextInteger: 11)). false } ]
+				        ifFalse: [
+					        kind <= 9
+						        ifTrue: [ { (#( '^' '$' '\b' '\B' '\<' '\>' ) at: (random nextInteger: 6)). true } ]
+						        ifFalse: [
+							        | inner |
+							        inner := self randomPattern: random depth: depth - 1.
+							        kind = 12
+								        ifTrue: [ { ('(?' , (String with: (Character value: 33)) , inner first , ')'). true } ]
+								        ifFalse: [ { ('(' , inner first , ')'). inner last } ] ] ] ].
+	atom last ifTrue: [ ^ atom ].
+	quantifier := kind <= 7
+		              ifTrue: [ #( '' '' '' '*' '+' '?' '{2}' '{1,2}' '{0,2}' '{2,}' ) at: (random nextInteger: 10) ]
+		              ifFalse: [ #( '' '' '*' '+' '?' ) at: (random nextInteger: 5) ].
+	^ { (atom first , quantifier). (#( '*' '?' '{0,2}' ) includes: quantifier) }
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesRegexTest >> randomString: random [
+	"A string of 0 to 10 characters, mostly a and b, with others that the random regexes name, and line ends"
+
+	| alphabet |
+	alphabet := 'aabbcAB 1_.' , (String with: Character cr with: Character lf).
+	^ String streamContents: [ :stream |
+		  (random nextInteger: 11) - 1 timesRepeat: [ stream nextPut: (alphabet at: (random nextInteger: alphabet size)) ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> signatureOf: pattern ignoreCase: ignoreCase on: text [
+	"What the API of RxMatcher answers for pattern on text, and what it leaves in the matcher (its last result, the subexpressions and the positions of the markers, its position): a fresh matcher for each message, and errors as their class and text"
+
+	| matcher state |
+	matcher := [ RxMatcher forString: pattern ignoreCase: ignoreCase ].
+	state := [ :m |
+	         {
+		         m lastResult.
+		         (self attempt: [ m position ]).
+		         ((1 to: m subexpressionCount) collect: [ :index |
+			          {
+				          (self attempt: [ m subexpression: index ]).
+				          (self attempt: [ m subexpressions: index ]).
+				          (self attempt: [ (m subBeginning: index) asArray ]).
+				          (self attempt: [ (m subEnd: index) asArray ]) } ]) } ].
+	^ self attempt: [
+		  {
+			  (self attempt: [ | m | m := matcher value. { m matches: text. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { m matchesPrefix: text. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { m search: text. state value: m } ]).
+			  (self attempt: [ | m s | m := matcher value. s := text readStream. s next: (text size min: 3). { m searchStream: s. s position. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { (m matchesIn: text) asArray. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { (m matchingRangesIn: text) asArray. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { (m matchesIn: text collect: [ :each | each size ]) asArray. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { m copy: text replacingMatchesWith: '<>'. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { m copy: text translatingMatchesUsing: [ :each | '<' , each reversed , '>' ]. state value: m } ]).
+			  (self attempt: [ | m s | m := matcher value. s := text readStream. s next: (text size min: 2). { (m matchesOnStream: s) asArray. s position. state value: m } ]).
+			  (self attempt: [ | m pairs | m := matcher value. pairs := OrderedCollection new. m split: text indicesDo: [ :start :stop | pairs add: start -> stop ]. { pairs asArray. state value: m } ]).
+			  (self attempt: [ | m s | m := matcher value. s := WriteStream on: String new. m copyStream: text readStream to: s replacingMatchesWith: '#'. { s contents. state value: m } ]).
+			  (self attempt: [ | m | m := matcher value. { m matches: text. m search: text. m matchesPrefix: text. (m matchesIn: text) asArray. m search: text. state value: m } ]).
+			  (self attempt: [
+				   ignoreCase
+					   ifTrue: [ { text matchesRegexIgnoringCase: pattern. text prefixMatchesRegexIgnoringCase: pattern } ]
+					   ifFalse: [
+						   {
+							   (text matchesRegex: pattern).
+							   (text prefixMatchesRegex: pattern).
+							   (text copyWithRegex: pattern matchesReplacedWith: '_').
+							   (text copyWithRegex: pattern matchesTranslatedUsing: [ :each | each asUppercase ]).
+							   (text allRangesOfRegexMatches: pattern) asArray.
+							   (text allRegexMatches: pattern) asArray.
+							   (text regex: pattern matchesCollect: [ :each | each size ]) asArray } ] ]) } ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRegexTest >> testImagePatterns [
+	"The regexes of the image on the texts of the image; those that repeat a group or begin with .* on the texts of at most 300 characters (they take a time quadratic or cubic in the length of the text, both ways)"
+
+	| texts short |
+	texts := self imageTexts.
+	short := texts select: [ :each | each size <= 300 ].
+	self imagePatterns do: [ :pattern |
+		self assertSame: pattern on: (((pattern includesSubstring: ')*') or: [ pattern includesSubstring: '.*' ])
+				 ifTrue: [ short ]
+				 ifFalse: [ texts ]) ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRegexTest >> testMicrodownParse [
+	"Microdown's documents parse to the same trees (compared as STON, without the debugId of their roots, a count of the parses)"
+
+	| parser |
+	parser := Smalltalk globals at: #Microdown ifAbsent: [ ^ self skip: 'no Microdown' ].
+	self microdownTexts do: [ :text |
+		| pharo fast |
+		pharo := self withoutDebugIds: (self pharo: [ STON toString: (parser parse: text) ]).
+		fast := self withoutDebugIds: (STON toString: (parser parse: text)).
+		self assert: fast equals: pharo ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRegexTest >> testKnownAnswers [
+	"Answers of Pharo 15, both ways: of alternatives that end at the same place, the first, the last repetition of a group, every repetition, the positions of the markers, a lookahead, a copy"
+
+	{ [ :block | block value ]. [ :block | self pharo: block ] } do: [ :way |
+		way value: [
+			| matcher |
+			matcher := '(a|ab)(c|bcd)(d*)' asRegex.
+			self assert: (matcher search: 'xabcd').
+			self assert: (matcher subexpression: 1) equals: 'abcd'.
+			self assert: (matcher subexpression: 2) equals: 'a'.
+			self assert: (matcher subexpression: 3) equals: 'bcd'.
+			self assert: (matcher subexpression: 4) equals: ''.
+			matcher := '(\w)+' asRegex.
+			self assert: (matcher matches: 'abc').
+			self assert: (matcher subexpressions: 2) equals: #( 'a' 'b' 'c' ).
+			self assert: (matcher subBeginning: 2) asArray equals: #( 0 1 2 ).
+			self assert: (matcher subEnd: 2) asArray equals: #( 1 2 3 ).
+			self assert: (('a(?' , (String with: (Character value: 33)) , 'b)') asRegex matchesIn: 'ab ac a') asArray equals: #( 'a' 'a' ).
+			self assert: ('[0-9]+' asRegex copy: 'a1b22c' replacingMatchesWith: '#') equals: 'a#b#c'.
+			self assert: ('[a-z]+@[a-z]+\.com' asRegex matchingRangesIn: 'x ab@cd.com, e@f.com') asArray equals: { 3 to: 11. 14 to: 20 } ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRegexTest >> testRandomPatterns [
+	"Random regexes on random strings and on texts of the image"
+
+	| random texts |
+	random := Random seed: 20261128.
+	texts := self imageTexts first: 3.
+	1 to: 600 do: [ :index |
+		| pattern strings |
+		pattern := (self randomPattern: random depth: 2) first.
+		strings := (1 to: 8) collect: [ :i | self randomString: random ].
+		(self isRegex: pattern) ifTrue: [
+			self assertSame: pattern on: strings.
+			index \\ 20 = 0 ifTrue: [ self assertSame: pattern on: texts ] ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRegexTest >> withoutDebugIds: aString [
+	"aString without the digits after each #debugId: (MicRootBlock numbers the documents it parses)"
+
+	| key index stream |
+	key := '#debugId:'.
+	stream := String new writeStream.
+	index := 1.
+	[
+	| found |
+	found := aString indexOfSubCollection: key startingAt: index.
+	found = 0 ] whileFalse: [
+		| found |
+		found := aString indexOfSubCollection: key startingAt: index.
+		stream nextPutAll: (aString copyFrom: index to: found + key size - 1).
+		index := found + key size.
+		[ index <= aString size and: [ (aString at: index) isDigit ] ] whileTrue: [ index := index + 1 ] ].
+	stream nextPutAll: (aString copyFrom: index to: aString size).
+	^ stream contents
+]
