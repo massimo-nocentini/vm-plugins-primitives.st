@@ -310,7 +310,7 @@ VMPrimitiveOverridesSourcesTest >> testEndOfTheFile [
 
 { #category : 'tests' }
 VMPrimitiveOverridesSourcesTest >> testPositionKeepingBuffer [
-	"ZnBufferedReadStream>>#positionKeepingBuffer: moves where #position: moves, with one ftell and one seek, as Pharo's #discardBuffer and #position: (no more): it keeps the buffer when the position lies in it, as #position: tests it, and then sets the stream under it again to its own position; else it discards it and seeks there. ZnEncodedReadStream>>#positionKeepingBuffer: then answers as #position: does: back to the beginning of a code point, nothing peeked"
+	"ZnBufferedReadStream>>#positionKeepingBuffer: moves where #position: moves, with one ftell and one seek, as Pharo's #discardBuffer and #position: (no more): it keeps the buffer when the position lies in it, as #position: tests it, and then sets the stream under it again to its own position; else it discards it and seeks there. ZnEncodedReadStream>>#positionKeepingBuffer: then answers as #position: does: back to the beginning of a code point, nothing peeked, or the same error (at the end of the stream, Pharo 12 to 14's ZnUTF8Encoder>>#ensureAtBeginOfCodePointOnStream: sends bitAnd: to nil)"
 
 	| bytes text |
 	bytes := ((1 to: 100) collect: [ :each | each \\ 256 ]) asByteArray.
@@ -340,15 +340,16 @@ VMPrimitiveOverridesSourcesTest >> testPositionKeepingBuffer [
 					                         on: ((ZnBufferedReadStream on: text readStream) sizeBuffer: 8; yourself)
 					                         encoding: 'utf8'.
 				           characters next: read; peek.
-				           keeping
-					           ifTrue: [ characters positionKeepingBuffer: target ]
-					           ifFalse: [
-						           characters wrappedStream discardBuffer.
-						           characters position: target ].
-				           {
-					           characters position.
-					           characters upToEnd.
-					           characters position } ].
+				           self answer: [
+					           keeping
+						           ifTrue: [ characters positionKeepingBuffer: target ]
+						           ifFalse: [
+							           characters wrappedStream discardBuffer.
+							           characters position: target ].
+					           {
+						           characters position.
+						           characters upToEnd.
+						           characters position } ] ].
 			self assert: answers first equals: answers last ] ]
 ]
 
