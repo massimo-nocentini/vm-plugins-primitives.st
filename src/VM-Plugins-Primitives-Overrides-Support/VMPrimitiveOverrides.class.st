@@ -11,7 +11,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `ChunkReadStream>>#next` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`) and `#basicNextChunk` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` of `SourceFileArray` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`) and of `FilesSourcesManager` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`), behind `sourceCode` and `timeStamp`, keep the buffer of the read-only copy of the sources instead of discarding it before every read (`readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:`), and `SourceFile>>#getPreambleAt:`, behind `timeStamp`, looks for the `$!` in the buffer instead of refilling it at every byte it moves back (`SourceFile>>#preambleFromBufferAt:`): no primitive, the same answers;
 - `SHA256>>#hashStream:` (behind `SHA256 hashMessage:` and `HMAC`) and `#processBuffer:` let `primitive_sha256` of the `UtilsPlugin` (version 1.4) hash the blocks: those of a `ReadStream` on a ByteArray or a ByteString in one call, from its collection, the others one by one; the padding stays Pharo's (`processFinalBuffer:bitLength:`);
-- `Behavior>>#canUnderstand:` (behind `respondsTo:`) and the selection of `SystemNavigation>>#allImplementorsOf:` read the method dictionaries with `primitive_canunderstand` and `primitive_implementors` of the `UtilsPlugin` (version 1.4), as Pharo's code reads them (`methodDict`, `includesKey:`, `at:ifPresent:`, `scanFor:`). They read a behavior's slots `superclass` and `methodDict` only when the VM's lookup of the messages that Pharo's code sends to it (`classAndMethodFor:do:ifAbsent:`, `withAllSuperclassesDo:`, `superclass`, `compiledMethodAt:ifPresent:`, `methodDict`; `includesSelector:`, `methodDict`, `>>`, `compiledMethodAt:`) from its class reaches the methods `Behavior` had when the package was loaded, the lookup of the messages sent to the dictionaries from `MethodDictionary` reaches those it had, and the lookup of `basicIdentityHash` from the selector's class reaches `ProtoObject`'s (`lookupChecks`, `implementorsChecks`, `resetLookup`; dropped when those methods change: `verifyLookup`, `lookupFailed:`). `allImplementorsOf:` runs the loop of `select:thenCollect:` (`OrderedCollection>>#implementorsOf:checks:`): the behaviors that the primitive does not read are sent `includesSelector:` in their turn, and the primitive goes on after them; below `implementorsMinimum` behaviors, or when `OrderedCollection>>#select:thenCollect:` is no longer the method found at the load (`implementorsLoop`), Pharo's expression runs; a behavior for which the primitive of `canUnderstand:` answers 1 (a class side that overrides one of those messages) runs Pharo's code at its next calls without the primitive (`lookupFallbacks`: the first one, then 64 slots chosen by their identity hash); a method of the checks recompiled to the same code (the same class, selector, header, bytecodes and literals: `lookupMethod:sameAs:`) takes the place of the one it replaces (`verifyLookup`), so the checks hold again;
+- `Behavior>>#canUnderstand:` (behind `respondsTo:`) and the selection of `SystemNavigation>>#allImplementorsOf:` read the method dictionaries with `primitive_canunderstand` and `primitive_implementors` of the `UtilsPlugin` (version 1.4), as Pharo's code reads them (`methodDict`, `includesKey:`, `at:ifPresent:`, `scanFor:`). They read a behavior's slots `superclass` and `methodDict` only when the VM's lookup of the messages that Pharo's code sends to it (`classAndMethodFor:do:ifAbsent:`, `withAllSuperclassesDo:`, `superclass`, `compiledMethodAt:ifPresent:`, `methodDict`; `includesSelector:`, `methodDict`, `>>`, `compiledMethodAt:`) from its class reaches the methods `Behavior` had when the package was loaded, the lookup of the messages sent to the dictionaries from `MethodDictionary` reaches those it had, and the lookup of `basicIdentityHash` from the selector's class reaches `ProtoObject`'s (`lookupChecks`, `implementorsChecks`, `resetLookup`; dropped when those methods change: `verifyLookup`, `lookupFailed:`). `allImplementorsOf:` runs the loop of `select:thenCollect:` (`OrderedCollection>>#implementorsOf:checks:`): the behaviors that the primitive does not read are sent `includesSelector:` in their turn, and the primitive goes on after them; below `implementorsMinimum` behaviors, or when `OrderedCollection>>#select:thenCollect:` is no longer the method found at the load (`implementorsLoop`), Pharo's expression runs; a behavior for which the primitive of `canUnderstand:` answers 1 (a class side that overrides one of those messages) runs Pharo's code at its next calls without the primitive (`lookupFallbacks`: the first one, then a table of 1,024 slots searched from their identity hash, which `behaviorHashOf:` reads without sending them a message; on Cog `ProtoObject` is treated so too, `lookupRoot`, and the first one goes into the slots); a method of the checks recompiled to the same code (the same class, selector, header, bytecodes and literals, blocks among them compared by their code: `lookupMethod:sameAs:`) takes the place of the one it replaces (`verifyLookup`), so the checks hold again;
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
 - `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
@@ -40,6 +40,7 @@ Class {
 		'LookupFallback',
 		'LookupFallbacks',
 		'LookupMethods',
+		'LookupRoot',
 		'LookupSelectors',
 		'LookupVerified',
 		'Plugins',
@@ -219,38 +220,65 @@ VMPrimitiveOverrides class >> implementorsLoop [
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> lookupAnswer: anInteger for: aBehavior checks: checks [
-	"Sent by Behavior>>#canUnderstand: when its primitive answered a SmallInteger: 0, the checks hold for no behavior (lookupFailed:); 1, they do not hold for aBehavior (a class side that overrides a message of the checks, a chain of more than 64 lookups...), whatever the selector: aBehavior is kept, and lookupChecksFor: answers nil for it, so that its next calls run Pharo's code without calling the primitive. The first behavior that gets the answer is kept in LookupFallback, until updateLookup forgets it; the next ones in their slots of LookupFallbacks (lookupFallbackSlotOf:), a WeakArray made for the second one, each until another behavior of its slot gets the answer or updateLookup forgets them. Another process may make the WeakArray meanwhile: a behavior put into the one it drops gets the answer 1 once more"
+	"Sent by Behavior>>#canUnderstand: when its primitive answered a SmallInteger: 0, the checks hold for no behavior (lookupFailed:); 1, they do not hold for aBehavior (a class side that overrides a message of the checks, a chain of more than 64 lookups...), whatever the selector: aBehavior is kept, and lookupChecksFor: answers nil for it, so that its next calls run Pharo's code without calling the primitive. The first behavior that gets the answer is kept in LookupFallback (unless it holds lookupRoot), until updateLookup, an announced change of a method of a selector of the checks or the removal of a class (classRemoved:) forgets it; the next ones in LookupFallbacks, a WeakArray of 1024 made for the second one, in the first free slot of the 8 from the slot of its hash on (lookupFallbackSlotOf:, the slot after the last being the first), or in the slot of its hash when the 8 are taken, each until updateLookup forgets them (or the garbage collector a behavior no longer referenced). Another process may make the WeakArray meanwhile: a behavior put into the one it drops gets the answer 1 once more. No message is sent to aBehavior (behaviorHashOf:)"
 
-	| fallbacks |
+	| fallbacks index |
 	anInteger == 0 ifTrue: [ ^ self lookupFailed: checks ].
 	LookupFallback ifNil: [ ^ LookupFallback := aBehavior ].
-	fallbacks := LookupFallbacks ifNil: [ LookupFallbacks := WeakArray new: 64 ].
+	fallbacks := LookupFallbacks ifNil: [ LookupFallbacks := WeakArray new: 1024 ].
+	index := self lookupFallbackSlotOf: aBehavior.
+	8 timesRepeat: [
+		((fallbacks at: index) == nil or: [ (fallbacks at: index) == aBehavior ]) ifTrue: [ ^ fallbacks at: index put: aBehavior ].
+		index := (index bitAnd: 1023) + 1 ].
 	fallbacks at: (self lookupFallbackSlotOf: aBehavior) put: aBehavior
 ]
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> lookupFallbackSlotOf: aBehavior [
-	"The index of the slot of LookupFallbacks for aBehavior, from its identity hash: 1 to 64 (lookupChecksFor: computes it in place). The hash of a class is its index in the VM's table of classes: the classes made one after another have indexes one or two apart (the metaclasses take the others), so 64 slots hold at least 32 of them"
+	"The index of the slot of LookupFallbacks where the search for aBehavior starts, from its identity hash (behaviorHashOf:): 1 to 1024 (lookupChecksFor: computes it in place). The hash of a class is its index in the VM's table of classes: two classes start from the same slot when their indexes differ by a multiple of 1024 (the classes made one after another have indexes one or two apart, the metaclasses taking the others), and the second one then takes the next free slot"
 
-	^ (aBehavior basicIdentityHash bitAnd: 63) + 1
+	^ ((self behaviorHashOf: aBehavior) bitAnd: 1023) + 1
 ]
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> lookupChecksFor: aBehavior [
-	"Sent by Behavior>>#canUnderstand: before its primitive: lookupChecks, or nil for a behavior for which the primitive answered that the checks do not hold, while it is kept (lookupAnswer:for:checks:): in LookupFallback, or in its slot of LookupFallbacks (lookupFallbackSlotOf:, computed here in place), which is nil until a second behavior is kept, so that one kept behavior costs the other calls one comparison only. LookupFallbacks is read once: updateLookup may set it to nil meanwhile"
+	"Sent by Behavior>>#canUnderstand: before its primitive: lookupChecks, or nil for a behavior for which the primitive answered that the checks do not hold, while it is kept (lookupAnswer:for:checks:): in LookupFallback, or in LookupFallbacks, which is nil until a second behavior is kept, so that one kept behavior costs the other calls one comparison only (on Cog, where LookupFallback holds lookupRoot, a probe of the slots), in one of the 8 slots from the slot of its hash on (lookupFallbackSlotOf:, computed here in place) before a free one; and nil for lookupRoot, which LookupFallback holds while no other behavior is there. LookupFallbacks is read once: updateLookup may set it to nil meanwhile. No message is sent to aBehavior: its class side may override them (behaviorHashOf:)"
 
-	| fallbacks |
+	| fallbacks index entry |
 	aBehavior == LookupFallback ifTrue: [ ^ nil ].
 	fallbacks := LookupFallbacks.
 	fallbacks ifNil: [ ^ LookupChecks ].
-	^ (fallbacks at: (aBehavior basicIdentityHash bitAnd: 63) + 1) == aBehavior ifFalse: [ LookupChecks ]
+	index := ((self behaviorHashOf: aBehavior) bitAnd: 1023) + 1.
+	1 to: 8 do: [ :probe |
+		entry := fallbacks at: index.
+		entry == aBehavior ifTrue: [ ^ nil ].
+		entry == nil ifTrue: [ ^ LookupChecks ].
+		index := (index bitAnd: 1023) + 1 ].
+	^ LookupChecks
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> behaviorHashOf: aBehavior [
+	"The identity hash of aBehavior, as Behavior>>#basicIdentityHash answers it (its index in the VM's table of classes, entering it there if it is in none yet), from primitive 175 without sending a message to aBehavior, whose class side may override basicIdentityHash; 0 when the primitive fails (the table of classes cannot grow). Primitive 75 must not be used: it would give a behavior without an index a hash that is not one"
+
+	<primitive: 175>
+	^ 0
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupRoot [
+	"ProtoObject on Cog, else nil (updateLookup): a behavior for which canUnderstand: runs Pharo's code without calling the primitive, as for a kept one, without being one of lookupFallbacks. Pharo's code for ProtoObject reads one method dictionary, and on Cog it takes less time than the call of the primitive (Pharo 15, 300,000 ProtoObject canUnderstand: #zork: 32 ms, 46 through the primitive; in node 141 ms with Pharo's code, 111 through the primitive, so there it is nil). LookupFallback holds it while no behavior is kept, and the first kept behavior then goes into the slots of LookupFallbacks, which the other calls then probe"
+
+	^ LookupRoot
 ]
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> lookupFallbacks [
-	"The behaviors for which primCanUnderstand:in:checks: answered 1 and that canUnderstand: keeps (lookupAnswer:for:checks:): the first one, then those of the slots of LookupFallbacks in the order of the slots, at most one per slot (lookupFallbackSlotOf:), the last one that got the answer there"
+	"The behaviors for which primCanUnderstand:in:checks: answered 1 and that canUnderstand: keeps (lookupAnswer:for:checks:): the first one, then those of LookupFallbacks in the order of the slots; lookupRoot is not one of them"
 
-	^ ((Array with: LookupFallback) , (Array withAll: (LookupFallbacks ifNil: [ #(  ) ]))) select: [ :each | each notNil ]
+	| root |
+	root := LookupRoot.
+	^ ((Array with: LookupFallback) , (Array withAll: (LookupFallbacks ifNil: [ #(  ) ]))) select: [ :each | each notNil and: [ each ~~ root ] ]
 ]
 
 { #category : 'lookup' }
@@ -299,9 +327,16 @@ VMPrimitiveOverrides class >> methodChanged: aMethodAnnouncement [
 	(aMethodAnnouncement selector == #select:thenCollect: and: [ aMethodAnnouncement methodClass == OrderedCollection ]) ifTrue: [
 		^ self verifyLookup ].
 	(self lookupSelectors includes: aMethodAnnouncement selector) ifFalse: [ ^ self ].
-	LookupFallback := nil.
+	LookupFallback := LookupRoot.
 	LookupFallbacks := nil.
 	(self lookupClasses includes: aMethodAnnouncement methodClass) ifTrue: [ self verifyLookup ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> classRemoved: aClassRemoved [
+	"A class was removed from the system (SystemAnnouncer): the first behavior of lookupFallbacks, which LookupFallback holds strongly, is forgotten, so that the package does not keep a removed class alive (those of the slots are held weakly)"
+
+	LookupFallback := LookupRoot
 ]
 
 { #category : 'lookup' }
@@ -321,13 +356,15 @@ VMPrimitiveOverrides class >> resetLookup [
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> updateLookup [
-	"Sets lookupChecks and implementorsChecks: the checks taken by resetLookup that verifyLookup found to hold, or nil when hidden or on a VM without a UtilsPlugin of version 1.4; implementorsMinimum, for this VM, in one assignment (another process may read it meanwhile); and forgets lookupFallbacks"
+	"Sets lookupChecks and implementorsChecks: the checks taken by resetLookup that verifyLookup found to hold, or nil when hidden or on a VM without a UtilsPlugin of version 1.4; implementorsMinimum, for this VM, in one assignment (another process may read it meanwhile), and lookupRoot; and forgets lookupFallbacks"
 
-	| use minimum |
+	| use minimum root |
 	use := Hidden ~~ true and: [ LookupVerified notNil and: [ self hasLookup ] ].
 	minimum := self implementorsMinimumOfThisVM.
 	ImplementorsMinimum := minimum.
-	LookupFallback := nil.
+	root := Smalltalk vm isRunningCogit ifTrue: [ ProtoObject ].
+	LookupRoot := root.
+	LookupFallback := root.
 	LookupFallbacks := nil.
 	LookupChecks := use ifTrue: [ LookupVerified first ].
 	ImplementorsChecks := use ifTrue: [ LookupVerified last ]
@@ -376,13 +413,58 @@ VMPrimitiveOverrides class >> lookupChecks: newChecks sameAs: checks [
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> lookupMethod: aMethod sameAs: anotherMethod [
-	"Whether aMethod is anotherMethod, or a CompiledMethod of the same class and selector, in the same class, with the same header, bytecodes and literals (CompiledCode>>#=): what a recompile of the same source gives, which runs the same code. A method instrumented by a MetaLink or a breakpoint has other bytecodes or another class"
+	"Whether aMethod is anotherMethod, or a CompiledMethod of the same class and selector with the same code (lookupCode:sameAs:): what a recompile of the same source gives, which runs the same code. A method instrumented by a MetaLink or a breakpoint has other bytecodes or another class"
 
 	aMethod == anotherMethod ifTrue: [ ^ true ].
 	(aMethod isNil or: [ anotherMethod isNil ]) ifTrue: [ ^ false ].
 	^ aMethod class == CompiledMethod and: [
 		  anotherMethod class == CompiledMethod and: [
-			  aMethod methodClass == anotherMethod methodClass and: [ aMethod selector == anotherMethod selector and: [ aMethod = anotherMethod ] ] ] ]
+			  aMethod methodClass == anotherMethod methodClass and: [
+				  aMethod selector == anotherMethod selector and: [ self lookupCode: aMethod sameAs: anotherMethod ] ] ] ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupCode: aCode sameAs: anotherCode [
+	"Whether aCode and anotherCode, two CompiledMethods or two CompiledBlocks, run the same code: the same class, header, bytecodes and literals, compared by literalEqual: (the class binding of a method as CompiledCode>>#sameLiteralsAs: compares it), except that blocks among the literals are compared by lookupLiteral:sameAs: (CompiledBlock>>#literalEqual: is identity, and a recompile of the same source makes new blocks), and that a block's last literal (the code it is in) and a method's selector or properties (its pragmas, and caches that tools add) are left out: lookupMethod:sameAs: compares the selectors"
+
+	| count |
+	aCode == anotherCode ifTrue: [ ^ true ].
+	(aCode class == anotherCode class and: [ aCode header = anotherCode header ]) ifFalse: [ ^ false ].
+	aCode endPC = anotherCode endPC ifFalse: [ ^ false ].
+	aCode initialPC to: aCode endPC do: [ :index | (aCode at: index) = (anotherCode at: index) ifFalse: [ ^ false ] ].
+	count := aCode numLiterals.
+	1 to: (aCode class == CompiledBlock
+			 ifTrue: [ count - 1 ]
+			 ifFalse: [ count - 2 ]) do: [ :index |
+		| literal another |
+		literal := aCode literalAt: index.
+		another := anotherCode literalAt: index.
+		(literal == another or: [ (literal literalEqual: another) or: [ self lookupLiteral: literal sameAs: another ] ]) ifFalse: [ ^ false ] ].
+	aCode class == CompiledBlock ifTrue: [ ^ true ].
+	"the binding of the class; the literal before it, the selector or the properties (pragmas, and caches that tools add: Pharo 13 adds #bcToASTCache to a method replaced by a compile), runs nothing"
+	^ (aCode literalAt: count) == (anotherCode literalAt: count) or: [
+		  | literal another |
+		  literal := aCode literalAt: count.
+		  another := anotherCode literalAt: count.
+		  literal class == another class and: [
+			  literal isAssociation
+				  ifTrue: [ literal key = another key and: [ literal value = another value ] ]
+				  ifFalse: [ literal = another ] ] ]
+]
+
+{ #category : 'lookup' }
+VMPrimitiveOverrides class >> lookupLiteral: aLiteral sameAs: anotherLiteral [
+	"Whether two literals of the same index in two methods or blocks, which literalEqual: does not unify, are blocks with the same code: two CompiledBlocks of the same code (lookupCode:sameAs:), or two literal BlockClosures of the same class (the clean blocks of Pharo 14 and later, for blocks that refer to nothing outside them) whose variables are identical, or equal as literals, or such blocks in turn (their compiledBlock)"
+
+	aLiteral class == anotherLiteral class ifFalse: [ ^ false ].
+	aLiteral class == CompiledBlock ifTrue: [ ^ self lookupCode: aLiteral sameAs: anotherLiteral ].
+	(aLiteral isKindOf: BlockClosure) ifFalse: [ ^ false ].
+	1 to: aLiteral class instSize do: [ :index |
+		| variable another |
+		variable := aLiteral instVarAt: index.
+		another := anotherLiteral instVarAt: index.
+		(variable == another or: [ (variable literalEqual: another) or: [ self lookupLiteral: variable sameAs: another ] ]) ifFalse: [ ^ false ] ].
+	^ true
 ]
 
 { #category : 'primitives' }
@@ -543,6 +625,7 @@ VMPrimitiveOverrides class >> initialize [
 	SessionManager default registerUserClassNamed: self name.
 	SystemAnnouncer uniqueInstance unsubscribe: self.
 	SystemAnnouncer uniqueInstance when: MethodAdded , MethodModified , MethodRemoved send: #methodChanged: to: self.
+	SystemAnnouncer uniqueInstance when: ClassRemoved send: #classRemoved: to: self.
 	self resetLookup
 ]
 
