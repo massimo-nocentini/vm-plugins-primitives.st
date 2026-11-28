@@ -7,6 +7,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Cairo-Tests` (group `CairoTests`) and `VM-Plugins-Primitives-Cairo-Benchmarks` (group `CairoBenchmarks`): its tests and benchmarks;
 - `VM-Plugins-Primitives-Overrides` (group `Overrides`, opt-in, not in `default`): overrides of methods of Pharo (sorting, Zinc's base64, MD5, integer printing, the ZipPlugin's methods, MatrixTransform2x3) that try primitives of the VM first and run Pharo's code otherwise, with the same answers; it requires `VM-Plugins-Primitives-Overrides-Support` (`VMPrimitiveOverrides` and the new methods the overrides send), loaded first, so that each override works as soon as it is compiled (the compiler itself prints integers and sorts);
 - `VM-Plugins-Primitives-Overrides-Pharo12` and `VM-Plugins-Primitives-Overrides-Pharo13` (group `Overrides` too, the one of the image's version): the override of `ChunkReadStream`'s loop, `#basicNextChunk` in Pharo 12, `#next` in Pharo 13 and later;
+- `VM-Plugins-Primitives-Overrides-SourceFileArray` and `VM-Plugins-Primitives-Overrides-FilesSourcesManager` (group `Overrides` too, the one of the image's version): the override of `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:`, behind `sourceCode` and `timeStamp`, of `SourceFileArray` in Pharo 12 and 13, of `FilesSourcesManager` in Pharo 14 and later;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -67,7 +68,18 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 		spec
 			package: 'VM-Plugins-Primitives-Overrides-Pharo13'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo13' ) ]
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo13' ) ].
+	"the reading of sources is SourceFileArray's in Pharo 12 and 13, FilesSourcesManager's in Pharo 14 and later"
+	spec for: #( #'pharo12.x' #'pharo13.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-SourceFileArray'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-SourceFileArray' ) ].
+	spec for: #( #'pharo14.x' #'pharo15.x' #'pharo16.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-FilesSourcesManager'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-FilesSourcesManager' ) ]
 ]
 
 { #category : 'doits' }
