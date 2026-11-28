@@ -477,6 +477,33 @@ VMPrimitiveOverridesTest >> testPlugins [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesTest >> testPluginsCachedByAnOlderPackage [
+	"An image in which an older version of this package filled the cache in this session, and a newer one was loaded since (Monticello does not run the class-side initialize again): the cache lacks the newer keys, and HasSHA256 is nil. The checks then ask the VM again, and SHA256 still hashes"
+
+	| pool fresh |
+	pool := VMPrimitiveOverrides classPool.
+	VMPrimitiveOverrides hasSHA256.
+	fresh := VMPrimitiveOverrides plugins copy.
+	[
+	#( #( #sha256 #hasSHA256 ) #( #floatPrinting #hasFloatPrinting ) #( #numberParsing #hasNumberParsing ) #( #printing #hasPrinting )
+	   #( #SimdUTFPlugin #hasSimdUTF ) #( #TimSortPlugin #hasTimSort ) ) do: [ :each |
+		pool at: #Plugins put: (fresh copy removeKey: each first; yourself).
+		pool at: #HasSHA256 put: nil.
+		pool at: #PluginsSession put: Smalltalk session.
+		self assert: (VMPrimitiveOverrides perform: each second) equals: (fresh at: each first).
+		self assert: (VMPrimitiveOverrides plugins at: each first) equals: (fresh at: each first).
+		pool at: #Plugins put: (fresh copy removeKey: each first; yourself).
+		pool at: #HasSHA256 put: nil.
+		pool at: #PluginsSession put: Smalltalk session.
+		self assert: (SHA256 hashMessage: 'abc') hex equals: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'.
+		self assert: (SHA256 new hmac key: 'key' asByteArray; digestMessage: 'The quick brown fox jumps over the lazy dog' asByteArray) hex
+			equals: 'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8' ] ]
+		ensure: [ pool at: #PluginsSession put: nil ].
+	self assert: VMPrimitiveOverrides plugins equals: fresh.
+	self assert: VMPrimitiveOverrides hasSHA256 equals: (fresh at: #sha256)
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesTest >> testPrimitiveErrorCodes [
 	"The codes of the failures of primitive_printfloat and primitive_parsenumber (pharo-vm, docs/UtilsPlugin.md, Primitive contract), through methods compiled for any receiver"
 

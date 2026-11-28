@@ -1,5 +1,5 @@
 "
-I check the overrides of `SHA256>>#hashStream:` and `#processBuffer:`: their digests, the positions they leave the streams at and the state they leave in the SHA256 (its registers and `totals`) are those of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`, on random messages of 0 to 1,100 bytes hashed in 9 ways (messages, ReadStreams on ByteArrays and ByteStrings, ranges and advanced positions of them, read-only collections, and streams that Pharo's loop reads block by block), on streams whose bounds are Floats or ScaledDecimals and SHA256s whose registers Pharo's code does not make, and on NIST's vectors of SHA-256, RFC 4231's of HMAC-SHA256 and messages of megabytes, whose digests were computed by Python's hashlib. Without a UtilsPlugin of version 1.4 the comparisons skip; the vectors then check Pharo's code.
+I check the overrides of `SHA256>>#hashStream:` and `#processBuffer:`: their digests, the positions they leave the streams at and the state they leave in the SHA256 (its registers and `totals`) are those of Pharo's code, which the same overrides run with `VMPrimitiveOverrides hidden: true`, on random messages of 0 to 1,100 bytes hashed in 9 ways (messages, ReadStreams on ByteArrays and ByteStrings, ranges and advanced positions of them, read-only collections, and streams that Pharo's loop reads block by block), on streams whose bounds are Floats or ScaledDecimals, positions that are not numbers, read-only streams, registers and SHA256s (compared by the class and the text of the errors) and SHA256s whose registers Pharo's code does not make, and on NIST's vectors of SHA-256, RFC 4231's of HMAC-SHA256 and messages of megabytes, whose digests were computed by Python's hashlib. Without a UtilsPlugin of version 1.4 the comparisons skip; the vectors then check Pharo's code.
 "
 Class {
 	#name : 'VMPrimitiveOverridesSHA256Test',
@@ -29,16 +29,16 @@ VMPrimitiveOverridesSHA256Test >> hex: aString repeated: n [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesSHA256Test >> outcomeOf: aBlock [
-	"What aBlock, which makes a SHA256 and a stream and hashes one with the other, answers: { the digest or the class of the error. the position of the stream and whether it is at its end. the registers of the SHA256 as Integers. its totals }"
+	"What aBlock, which makes a SHA256 and a stream and hashes one with the other, answers: { the digest, or the class and the text of the error. the position of the stream and whether it is at its end (or the class of the error atEnd raises). the registers of the SHA256 as Integers. its totals }"
 
 	| sha stream answer |
 	sha := SHA256 new.
 	answer := [ aBlock value: sha value: [ :s | stream := s ] ]
 		          on: Error
-		          do: [ :error | error class ].
+		          do: [ :error | { error class. error messageText asString } ].
 	^ {
 		  answer.
-		  (stream ifNotNil: [ { stream position. stream atEnd } ]).
+		  (stream ifNotNil: [ { stream position. [ stream atEnd ] on: Error do: [ :error | error class ] } ]).
 		  (#( totalA totalB totalC totalD totalE totalF totalG totalH ) collect: [ :name |
 			   (sha instVarNamed: name) ifNotNil: [ :register | register asInteger ] ]).
 		  (sha instVarNamed: #totals) }
@@ -103,6 +103,23 @@ VMPrimitiveOverridesSHA256Test >> testErrorsAreThoseOfPharo [
 		[ :sha :keep | sha hashStream: (keep value: (ReadStream on: (String new: 200 withAll: $q) from: 1 to: 128.0)) ].
 		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) position: 64.0; yourself)) ].
 		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) position: 3.0; yourself)) ].
+		"positions that are not numbers: Pharo's code fails after initializeTotals, in atEnd or next:into:"
+		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) instVarNamed: #position put: nil; yourself)) ].
+		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) instVarNamed: #position put: '3'; yourself)) ].
+		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) instVarNamed: #position put: #'3'; yourself)) ].
+		[ :sha :keep | sha hashStream: (keep value: ((ReadStream on: (1 to: 200) asByteArray) instVarNamed: #position put: $a; yourself)) ].
+		"a read-only stream: Pharo's loop fails when it moves the position, the registers as initializeTotals made them"
+		[ :sha :keep | sha hashStream: (keep value: (self readOnly: (ReadStream on: (1 to: 200) asByteArray))) ].
+		[ :sha :keep | sha hashStream: (keep value: (self readOnly: (ReadStream on: (String new: 100 withAll: $q)))) ].
+		[ :sha :keep | sha hashMessage: (self readOnly: (1 to: 200) asByteArray) ].
+		"a read-only register: Pharo's += writes hi first, the error names that field and value"
+		[ :sha :keep | sha initializeTotals. (sha instVarNamed: #totalA) beReadOnlyObject. sha processBuffer: (ByteArray new: 64 withAll: 5) ].
+		[ :sha :keep | sha initializeTotals. (sha instVarNamed: #totalC) beReadOnlyObject. sha processBuffer: (ByteArray new: 64 withAll: 5) ].
+		[ :sha :keep | sha initializeTotals. (sha instVarNamed: #totalH) beReadOnlyObject. sha processBuffer: (ByteArray new: 64 withAll: 5) ].
+		[ :sha :keep | sha initializeTotals. (sha instVarNamed: #totalE) beReadOnlyObject. [ sha processBuffer: (ByteArray new: 64 withAll: 5) ] on: ModificationForbidden do: [ :e | e object beWritableObject. e retryModification ]. sha finalHash ].
+		"a read-only SHA256"
+		[ :sha :keep | sha initializeTotals; beReadOnlyObject. sha processBuffer: (ByteArray new: 64 withAll: 5) ].
+		[ :sha :keep | sha beReadOnlyObject. sha hashStream: (keep value: (ReadStream on: (1 to: 200) asByteArray)) ].
 		[ :sha :keep | sha hashMessage: nil ].
 		[ :sha :keep | sha hashMessage: 'déjà' ].
 		[ :sha :keep | sha hashMessage: 'déjà €' ] } do: [ :each |

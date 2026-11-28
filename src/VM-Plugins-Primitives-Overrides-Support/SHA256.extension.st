@@ -2,16 +2,21 @@ Extension { #name : 'SHA256' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 SHA256 >> hashReadStreamByPrimitive: aStream [
-	"The digest that Pharo's SHA256>>#hashStream: answers for aStream, when I am exactly a SHA256, aStream exactly a ReadStream on a ByteArray or a ByteString, not at its end, its position and readLimit SmallIntegers, and the UtilsPlugin (version 1.4) hashes its blocks: the whole blocks before the last one in one call, from the collection, then the last 1 to 64 bytes as Pharo's loop hashes them, padded by processFinalBuffer:bitLength:. aStream is left at its end and my registers hold the final hash values, totals nil, as Pharo's code leaves them. nil, aStream unchanged, otherwise (Pharo's code must hash it then)"
+	"The digest that Pharo's SHA256>>#hashStream: answers for aStream, when I am exactly a SHA256, aStream exactly a ReadStream on a ByteArray or a ByteString, not read-only, not at its end, its position and readLimit SmallIntegers, and the UtilsPlugin (version 1.4) hashes its blocks: the whole blocks before the last one in one call, from the collection, then the last 1 to 64 bytes as Pharo's loop hashes them, padded by processFinalBuffer:bitLength:. aStream is left at its end and my registers hold the final hash values, totals nil, as Pharo's code leaves them. nil, aStream unchanged, otherwise (Pharo's code must hash it then)"
 
 	| bytes start stop blocks last final |
 	(self class == SHA256 and: [ aStream class == ReadStream and: [ VMPrimitiveOverrides usesSHA256 ] ]) ifFalse: [ ^ nil ].
+	"Pharo's loop fails on a read-only stream when next:into: moves its position, the registers as initializeTotals made them"
+	aStream isReadOnlyObject ifTrue: [ ^ nil ].
 	bytes := aStream originalContents.
 	(bytes class == ByteArray or: [ bytes class == ByteString ]) ifFalse: [ ^ nil ].
-	start := aStream position + 1.
+	"a position that is not a SmallInteger (nil, a Float) fails or is read by Pharo's code after initializeTotals: it is not added to here"
+	start := aStream position.
+	start class == SmallInteger ifFalse: [ ^ nil ].
+	start := start + 1.
 	stop := aStream readLimitForOverrides.
 	"a Float or ScaledDecimal readLimit (ReadStream on:from:to: keeps it as it is) is read by Pharo's loop, whose min: 64 answers Integers, but is no size of a ByteArray"
-	(start class == SmallInteger and: [ stop class == SmallInteger and: [ start <= stop and: [ stop <= bytes size ] ] ]) ifFalse: [ ^ nil ].
+	(stop class == SmallInteger and: [ start <= stop and: [ stop <= bytes size ] ]) ifFalse: [ ^ nil ].
 	"Pharo's loop hashes a block of 64 bytes on its own only when bytes follow it: the last block, whole or not, is the final buffer"
 	blocks := stop - start // 64.
 	last := start + (64 * blocks).
@@ -56,14 +61,15 @@ SHA256 >> processBlockByPrimitive: aByteArray [
 	totalG == totalH ifTrue: [ ^ false ].
 	(VMPrimitiveOverrides primSHA256: state bytes: aByteArray from: 1 to: 64) ifNil: [ ^ false ].
 	totals := nil.
-	totalA load: (state at: 1).
-	totalB load: (state at: 2).
-	totalC load: (state at: 3).
-	totalD load: (state at: 4).
-	totalE load: (state at: 5).
-	totalF load: (state at: 6).
-	totalG load: (state at: 7).
-	totalH load: (state at: 8).
+	"hi first, then low, as Pharo's += writes them: a read-only register refuses the same field and value"
+	totalA loadSum: (state at: 1).
+	totalB loadSum: (state at: 2).
+	totalC loadSum: (state at: 3).
+	totalD loadSum: (state at: 4).
+	totalE loadSum: (state at: 5).
+	totalF loadSum: (state at: 6).
+	totalG loadSum: (state at: 7).
+	totalH loadSum: (state at: 8).
 	^ true
 ]
 
