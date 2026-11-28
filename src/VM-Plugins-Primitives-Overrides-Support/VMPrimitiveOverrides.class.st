@@ -10,14 +10,14 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
 - `ChunkReadStream>>#next` (Pharo 13 and later, package `VM-Plugins-Primitives-Overrides-Pharo13`) and `#basicNextChunk` (Pharo 12, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation).
-- `Timespan>>#-` and, in Pharo 12 and 13, `DateAndTime>>#-` (packages `VM-Plugins-Primitives-Overrides-Pharo12to13` and `-Pharo14`) answer `operand respondsTo: #asDateAndTime` for Dates, DateAndTimes and Durations without the walk of `Behavior>>#canUnderstand:` through blocks (`respondsToAsDateAndTime:`); `Date>>#addDays:` and `#addMonths:` make the start of their answer at once, for the days from 1 January of the year 1 to 27 November 2733194 (julian days 1721426 to 1e9; `DateAndTime>>#midnightAfterDaysOrNil:`, `#midnightAfterMonthsOrNil:offset:`, `DateAndTime class>>#midnightOfJulianDayOrNil:offset:`); `DateAndTime>>#+` and `#dayMonthYearDo:` skip an Array, a Fraction and sends. They need no plugin.
+- `Timespan>>#-` and, in Pharo 12 and 13, `DateAndTime>>#-` (packages `VM-Plugins-Primitives-Overrides-Pharo12to13` and `-Pharo14`) answer `operand respondsTo: #asDateAndTime` for operands of exactly Date, DateAndTime, Month, Week, Year, Schedule, Timespan, Duration or SmallInteger without the walk of `Behavior>>#canUnderstand:` through blocks (`respondsToAsDateAndTime:`); `Date>>#addDays:` and `#addMonths:` make the start of their answer at once, for the days from 1 January of the year 1 to 27 November 2733194 (julian days 1721426 to 1e9; `DateAndTime>>#midnightAfterDaysOrNil:`, `#midnightAfterMonthsOrNil:offset:`, `DateAndTime class>>#midnightOfJulianDayOrNil:offset:`); `DateAndTime>>#+` and `#dayMonthYearDo:` skip an Array, a Fraction and sends. They need no plugin.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
-- `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
+- `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default. The overrides of dates read the same switch as `VMPrimitiveOverrides active == true` (false when hidden, nil before the class is initialized): `active` answers a class-side instance variable, a quick method without a frame, which matters where the fast path saves only a few sends (`dayMonthYearDo:` of a midnight).
 - `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting` and `hasNumberParsing` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), and one with the printing of Floats and the reading of numbers (1.3) (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
 
-Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
+Unloading the package removes the methods it replaced: load Pharo's packages again to get them back. Without the overrides of dates Pharo has no `Timespan>>#-`, `Date>>#addDays:` or `DateAndTime>>#dayMonthYearDo:`, which it needs to save itself (and Pharo 12 `DateAndTime>>#-`, at startup).
 "
 Class {
 	#name : 'VMPrimitiveOverrides',
@@ -27,6 +27,9 @@ Class {
 		'Hidden',
 		'Plugins',
 		'PluginsSession'
+	],
+	#classInstVars : [
+		'active'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Support'
@@ -171,6 +174,13 @@ VMPrimitiveOverrides class >> hasTimSort [
 ]
 
 { #category : 'switch' }
+VMPrimitiveOverrides class >> active [
+	"true when the overrides run their fast paths, that is when not hidden; nil before the class is initialized. Sent, with == true, by the overrides of the arithmetic of dates, whose fast paths save few sends: this method is a quick return of a variable, without a frame, where #hidden makes one"
+
+	^ active
+]
+
+{ #category : 'switch' }
 VMPrimitiveOverrides class >> hidden [
 	"Sent by every override, before its primitive (true only when set: printString depends on it)"
 
@@ -181,13 +191,15 @@ VMPrimitiveOverrides class >> hidden [
 VMPrimitiveOverrides class >> hidden: aBoolean [
 	"true: every override runs Pharo's code, as on a VM without the plugins"
 
-	Hidden := aBoolean
+	Hidden := aBoolean.
+	active := aBoolean ~~ true
 ]
 
 { #category : 'class initialization' }
 VMPrimitiveOverrides class >> initialize [
 
 	Hidden := false.
+	active := true.
 	Base64Maps := nil.
 	PluginsSession := nil
 ]
@@ -261,12 +273,14 @@ VMPrimitiveOverrides class >> readNumber: aStringOrStream mode: mode [
 
 { #category : 'chronology' }
 VMPrimitiveOverrides class >> respondsToAsDateAndTime: anObject [
-	"What anObject respondsTo: #asDateAndTime answers (Object>>#respondsTo:, Behavior>>#canUnderstand:), when anObject is a Date or a DateAndTime (true: Timespan>>#asDateAndTime, DateAndTime>>#asDateAndTime) or a Duration (whether a class of its chain has a method #asDateAndTime: Pharo's have not, an extension may add one); nil for anything else, of which Timespan>>#- and DateAndTime>>#- ask respondsTo: as Pharo's code does: numbers, nil, proxies, the subclasses of these three classes and every other class"
+	"What anObject respondsTo: #asDateAndTime answers (Object>>#respondsTo:, Behavior>>#canUnderstand:), when the class of anObject is exactly one of Pharo's: true for a Date, a DateAndTime, a Month, a Week, a Year, a Schedule or a Timespan (Timespan>>#asDateAndTime, DateAndTime>>#asDateAndTime); for a Duration or a SmallInteger, whether a class of its chain has a method #asDateAndTime (Pharo's have not, an extension may add one). nil for anything else, of which Timespan>>#- and DateAndTime>>#- ask respondsTo: as Pharo's code does: other numbers, nil, proxies, the subclasses of these classes and every other class"
 
 	| class |
 	class := anObject class.
 	(class == Date or: [ class == DateAndTime ]) ifTrue: [ ^ true ].
-	class == Duration ifFalse: [ ^ nil ].
+	class == Duration ifFalse: [
+		(class == Month or: [ class == Week or: [ class == Year or: [ class == Timespan or: [ class == Schedule ] ] ] ]) ifTrue: [ ^ true ].
+		class == SmallInteger ifFalse: [ ^ nil ] ].
 	[ class == nil ] whileFalse: [
 		(class methodDict includesKey: #asDateAndTime) ifTrue: [ ^ true ].
 		class := class superclass ].

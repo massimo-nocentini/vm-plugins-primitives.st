@@ -4,13 +4,12 @@ Extension { #name : 'Date' }
 Date >> addMonths: monthCount [
 	"((Date year: 2018 month: 9 day: 28) addMonths: 3) printString>>> '28 December 2018'"
 
-	"Override of Pharo's method (System-Time): for a Date and a SmallInteger, DateAndTime>>#midnightAfterMonthsOrNil:offset: makes the start of the answer, at the local offset, as Date class>>#year:month:day: makes it, from one DateAndTime>>#dayMonthYearDo: of the receiver, where Pharo's code takes four; else Pharo's code below, unchanged, runs"
+	"Override of Pharo's method (System-Time): for a Date and a SmallInteger, DateAndTime>>#midnightAfterMonthsOrNil:offset: makes the start of the answer, at the local offset (read once its checks pass), as Date class>>#year:month:day: makes it, from the algorithm of DateAndTime>>#dayMonthYearDo: run once on the receiver's day, where Pharo's code takes four; else Pharo's code below, unchanged, runs"
 
 	|year month maxDaysInMonth day |
-	VMPrimitiveOverrides hidden ifFalse: [
-		(self class == Date and: [ start class == DateAndTime ]) ifTrue: [
-			(start midnightAfterMonthsOrNil: monthCount offset: DateAndTime localOffset) ifNotNil: [ :midnight |
-				^ Date starting: midnight duration: (Duration days: 1) ] ] ].
+	(VMPrimitiveOverrides active == true and: [ self class == Date and: [ start class == DateAndTime ] ]) ifTrue: [
+		(start midnightAfterMonthsOrNil: monthCount offset: nil) ifNotNil: [ :midnight |
+			^ Date starting: midnight duration: (Duration days: 1) ] ].
 	year := self year + (monthCount + self monthIndex - 1 // 12).
 	month := self monthIndex + monthCount - 1 \\ 12 + 1.
 	maxDaysInMonth := Month daysInMonth: month forYear: year.

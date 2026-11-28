@@ -16,17 +16,19 @@ DateAndTime class >> midnightOfJulianDayOrNil: aJulianDayNumber offset: aDuratio
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
 DateAndTime >> midnightAfterDaysOrNil: dayCount [
-	"The start of (self + dayCount days) asDate, which Date>>#addDays: answers, as DateAndTime>>#+, #asDate, Date class>>#starting: and DateAndTime>>#midnight make it, at my offset; or nil when dayCount is not a SmallInteger, I am of a subclass, my offset is not a Duration, my variables or my offset's seconds are not SmallIntegers, or the day is out of the range of DateAndTime class>>#midnightOfJulianDayOrNil:offset:"
+	"The start of (self + dayCount days) asDate, which Date>>#addDays: answers, as DateAndTime>>#+, #asDate, Date class>>#starting: and DateAndTime>>#midnight make it, at my offset; or nil when dayCount is not a SmallInteger, I am of a subclass, my julian day number plus dayCount is not from 1721424 to 1000000002 (two days around the range of DateAndTime class>>#midnightOfJulianDayOrNil:offset:: a first test, which a day far out of the range fails at little cost before Pharo's code runs), my offset is not a Duration, my other variables or my offset's seconds are not SmallIntegers, or the day is out of the range"
 
 	| jdn secs nanoCount offsetSeconds |
-	(self class == DateAndTime and: [ dayCount class == SmallInteger and: [ offset class == Duration ] ])
+	(self class == DateAndTime and: [ dayCount class == SmallInteger and: [ julianDayNumber class == SmallInteger ] ])
 		ifFalse: [ ^ nil ].
-	offsetSeconds := offset asSeconds.
-	(julianDayNumber class == SmallInteger and: [
-		 seconds class == SmallInteger and: [ nanos class == SmallInteger and: [ offsetSeconds class == SmallInteger ] ] ])
-		ifFalse: [ ^ nil ].
-	"DateAndTime>>#+ of dayCount days, whose ticks are { dayCount. 0. 0 }, then DateAndTime>>#normalizeSecondsAndNanos"
+	"DateAndTime>>#+ of dayCount days, whose ticks are { dayCount. 0. 0 }"
 	jdn := julianDayNumber + dayCount.
+	(jdn >= 1721424 and: [ jdn <= 1000000002 ]) ifFalse: [ ^ nil ].
+	offset class == Duration ifFalse: [ ^ nil ].
+	offsetSeconds := offset asSeconds.
+	(seconds class == SmallInteger and: [ nanos class == SmallInteger and: [ offsetSeconds class == SmallInteger ] ])
+		ifFalse: [ ^ nil ].
+	"DateAndTime>>#normalizeSecondsAndNanos"
 	secs := seconds.
 	nanoCount := nanos.
 	(NanosInSecond <= nanoCount or: [ nanoCount < 0 ]) ifTrue: [
@@ -40,20 +42,38 @@ DateAndTime >> midnightAfterDaysOrNil: dayCount [
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
-DateAndTime >> midnightAfterMonthsOrNil: monthCount offset: aDuration [
-	"The start of the Date that Date>>#addMonths: answers for a Date that starts with me, at the offset aDuration: the year, month and day of Date>>#addMonths: from my DateAndTime>>#dayMonthYearDo:, then the julian day number of DateAndTime class>>#year:month:day:hour:minute:second:nanoSecond:offset:, then DateAndTime class>>#midnightOfJulianDayOrNil:offset:. Or nil when monthCount is not a SmallInteger, I am of a subclass, aDuration is not a Duration of SmallInteger seconds, the day of the month is before 1, or the day is out of the range of DateAndTime class>>#midnightOfJulianDayOrNil:offset:"
+DateAndTime >> midnightAfterMonthsOrNil: monthCount offset: aDurationOrNil [
+	"The start of the Date that Date>>#addMonths: answers for a Date that starts with me, at the offset aDurationOrNil, or at DateAndTime class>>#localOffset when it is nil (read only once the other checks passed): the year, month and day of Date>>#addMonths: from the day of DateAndTime>>#dayMonthYearDo: (its algorithm, here, from my local julian day number), then the julian day number of DateAndTime class>>#year:month:day:hour:minute:second:nanoSecond:offset:, then DateAndTime class>>#midnightOfJulianDayOrNil:offset:. Or nil when I am of a subclass, my julian day number is not a SmallInteger from 1721424 to 1000000002 (two days around the range of DateAndTime class>>#midnightOfJulianDayOrNil:offset:: a first test, which a day far out of the range fails at little cost before Pharo's code runs), monthCount is not a SmallInteger from -40000000 to 40000000 (more months than the range has: beyond, the answer is out of it), my offset is not a Duration, my seconds are not a SmallInteger, my local day is out of the range, the offset of the answer is not a Duration of SmallInteger seconds, the day of the month is before 1, or the day of the answer is out of the range"
 
-	| year month day p q r s |
+	| localDay l n i j monthDay monthIndex fullYear year month day answerOffset p q r s |
 	(self class == DateAndTime and: [
-		 monthCount class == SmallInteger and: [ aDuration class == Duration and: [ aDuration asSeconds class == SmallInteger ] ] ])
+		 julianDayNumber class == SmallInteger and: [ julianDayNumber >= 1721424 and: [ julianDayNumber <= 1000000002 ] ] ])
 		ifFalse: [ ^ nil ].
-	self dayMonthYearDo: [ :dayOfMonth :monthIndex :fullYear |
-		"Date>>#addMonths:"
-		year := fullYear + (monthCount + monthIndex - 1 // 12).
-		month := monthIndex + monthCount - 1 \\ 12 + 1.
-		day := dayOfMonth min: (Month daysInMonth: month forYear: year) ].
+	(monthCount class == SmallInteger and: [
+		 monthCount >= -40000000 and: [ monthCount <= 40000000 and: [ offset class == Duration and: [ seconds class == SmallInteger ] ] ] ])
+		ifFalse: [ ^ nil ].
+	"DateAndTime>>#julianDayNumber, the day that DateAndTime>>#dayMonthYearDo: reads, with the floor of the quotient as //"
+	localDay := julianDayNumber + (seconds + offset asSeconds // SecondsInDay).
+	(localDay class == SmallInteger and: [ localDay >= 1721426 and: [ localDay <= 1000000000 ] ]) ifFalse: [ ^ nil ].
+	"DateAndTime>>#dayMonthYearDo:"
+	l := localDay + 68569.
+	n := 4 * l // 146097.
+	l := l - (146097 * n + 3 // 4).
+	i := 4000 * (l + 1) // 1461001.
+	l := l - (1461 * i // 4) + 31.
+	j := 80 * l // 2447.
+	monthDay := l - (2447 * j // 80).
+	l := j // 11.
+	monthIndex := j + 2 - (12 * l).
+	fullYear := 100 * (n - 49) + i + l.
+	"Date>>#addMonths:"
+	year := fullYear + (monthCount + monthIndex - 1 // 12).
+	month := monthIndex + monthCount - 1 \\ 12 + 1.
+	day := monthDay min: (Month daysInMonth: month forYear: year).
 	"Pharo's code signals a DateError for a day before 1"
 	day >= 1 ifFalse: [ ^ nil ].
+	answerOffset := aDurationOrNil ifNil: [ DateAndTime localOffset ].
+	(answerOffset class == Duration and: [ answerOffset asSeconds class == SmallInteger ]) ifFalse: [ ^ nil ].
 	"DateAndTime class>>#year:month:day:hour:minute:second:nanoSecond:offset:"
 	p := month - 14 quo: 12.
 	q := year + 4800 + p.
@@ -61,5 +81,5 @@ DateAndTime >> midnightAfterMonthsOrNil: monthCount offset: aDuration [
 	s := year + 4900 + p quo: 100.
 	^ DateAndTime
 		  midnightOfJulianDayOrNil: (1461 * q quo: 4) + (367 * r quo: 12) - (3 * s quo: 4) + (day - 32075)
-		  offset: aDuration
+		  offset: answerOffset
 ]

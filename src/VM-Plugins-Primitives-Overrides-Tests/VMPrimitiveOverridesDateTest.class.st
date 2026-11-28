@@ -1,7 +1,9 @@
 "
 I check the overrides of the arithmetic of dates (`Timespan>>#-`, `DateAndTime>>#-` in Pharo 12 and 13, `Date>>#addDays:`, `Date>>#addMonths:`, `DateAndTime>>#+` and `#dayMonthYearDo:`): each answers what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`. They need no plugin, so nothing is skipped.
 
-The answers are compared by `fingerprintOf:`: the class, and for Timespans, DateAndTimes and Durations every variable, recursively, and whether the offset of the answer is the very object of the receiver's; errors by their classes. The inputs are random days of the years 1 to 3000 and days around the ends of the range of the fast paths (the year 1, the julian day 1e9) and outside it (before the year 1, at the julian days of the year -4713, beyond 1e9), at offsets of whole hours, of seconds, of more than a day, with nanoseconds; starts that are not midnights; counts of days and months small, large, beyond the range, LargeIntegers, Fractions, Floats and nil; and every kind of operand of `-`: Dates, DateAndTimes, Durations, Timespans, Months, Weeks, Years, numbers, nil, strings, proxies (`VMPrimitiveOverridesDateProxy`), a class of a user that understands `asDateAndTime` (`VMPrimitiveOverridesTimestamp`), a subclass of Date (`VMPrimitiveOverridesDate`), and Durations when an extension method `asDateAndTime` is added to Magnitude.
+The answers are compared by `fingerprintOf:`: the class, and for Timespans, DateAndTimes and Durations every variable, recursively, and whether the offset of the answer is the very object of the receiver's; errors by their classes. The inputs are random days of the years 1 to 3000 and days around the ends of the range of the fast paths (the year 1, the julian day 1e9) and outside it (before the year 1, at the julian days of the year -4713, beyond 1e9), at offsets of whole hours, of seconds, of more than a day, with nanoseconds; starts that are not midnights; counts of days and months small, large, beyond the range, LargeIntegers, Fractions, Floats and nil; and every kind of operand of `-`: Dates, DateAndTimes, Durations, Timespans, Months, Weeks, Years, Schedules, SmallIntegers and other numbers, nil, strings, proxies (`VMPrimitiveOverridesDateProxy`), a class of a user that understands `asDateAndTime` (`VMPrimitiveOverridesTimestamp`), a subclass of Date (`VMPrimitiveOverridesDate`), and Durations and SmallIntegers when an extension method `asDateAndTime` is added to Magnitude.
+
+Since the answers are the same either way, `testFastPathsRun` checks that the helpers of the fast paths do answer for the days of the years 1 to 3000 (a comparison of Pharo's code with itself would pass too), `testHelpersOutOfTheRange` that they leave the other days and counts to Pharo's code, and `testSwitch` that `VMPrimitiveOverrides class>>#active`, which the overrides of dates read, follows `hidden:`.
 "
 Class {
 	#name : 'VMPrimitiveOverridesDateTest',
@@ -162,8 +164,10 @@ VMPrimitiveOverridesDateTest >> operandsOfSubtraction [
 		  (Month year: 2020 month: 2).
 		  (Week starting: date).
 		  (Year year: 2000).
+		  (Schedule starting: dateAndTime duration: 2 days).
 		  3.
 		  0.
+		  (2 raisedTo: 70).
 		  1 / 2.
 		  2.5.
 		  nil.
@@ -259,7 +263,7 @@ VMPrimitiveOverridesDateTest >> testAddDays [
 VMPrimitiveOverridesDateTest >> testAddMonths [
 
 	| counts |
-	counts := self counts , #( 11 23 -13 -25 1199 -1199 24000 ).
+	counts := self counts , #( 11 23 -13 -25 1199 -1199 24000 40000000 40000001 -40000000 -40000001 32000000 -24000 ).
 	self dates do: [ :date | counts do: [ :count | self assertSameAnswer: [ :each | each addMonths: count ] for: date ] ]
 ]
 
@@ -311,7 +315,9 @@ VMPrimitiveOverridesDateTest >> testOverridesArePresent [
 	addMonths := SystemVersion current major = 12
 		             ifTrue: [ 'VM-Plugins-Primitives-Overrides-Pharo12' ]
 		             ifFalse: [ 'VM-Plugins-Primitives-Overrides-Pharo13' ].
-	self assert: (Timespan >> #-) package name equals: subtraction.
+	self
+		assert: (Timespan >> #-) package name = subtraction
+		description: 'Timespan>>#- is not in ', subtraction, ': an image that had an older version of BaselineOfVMPluginsPrimitives loads the new one only after a get (see the README)'.
 	self assert: (Date >> #addDays:) package name equals: addDays.
 	self assert: (Date >> #addMonths:) package name equals: addMonths.
 	SystemVersion current major < 14 ifTrue: [
@@ -319,24 +325,30 @@ VMPrimitiveOverridesDateTest >> testOverridesArePresent [
 	#( #+ #dayMonthYearDo: ) do: [ :selector |
 		self assert: (DateAndTime >> selector) package name equals: 'VM-Plugins-Primitives-Overrides' ].
 	"the methods that the fast paths compute in place are Pharo's"
-	self assert: (Date lookupSelector: #respondsTo:) methodClass equals: Object.
-	self assert: (Duration lookupSelector: #respondsTo:) methodClass equals: Object.
-	self assert: (Date class lookupSelector: #canUnderstand:) methodClass equals: Behavior.
-	self assert: (Date class lookupSelector: #starting:duration:) methodClass equals: Timespan class.
-	self assert: (Date lookupSelector: #asDateAndTime) methodClass equals: Timespan
+	{ Date. DateAndTime. Month. Week. Year. Schedule. Timespan. Duration. SmallInteger } do: [ :class |
+		self assert: (class lookupSelector: #respondsTo:) methodClass equals: Object.
+		self assert: (class class lookupSelector: #canUnderstand:) methodClass equals: Behavior ].
+	{ Date. Month. Week. Year. Schedule. Timespan } do: [ :class |
+		self assert: (class lookupSelector: #asDateAndTime) methodClass equals: Timespan ].
+	self assert: (DateAndTime lookupSelector: #asDateAndTime) methodClass equals: DateAndTime.
+	self assert: (Date class lookupSelector: #starting:duration:) methodClass equals: Timespan class
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesDateTest >> testRespondsToAsDateAndTime [
 	"VMPrimitiveOverrides class>>#respondsToAsDateAndTime: answers what respondsTo: answers, or nil when it leaves the question to respondsTo:"
 
+	| shortcut |
+	shortcut := { Date. DateAndTime. Month. Week. Year. Schedule. Timespan. Duration. SmallInteger }.
 	self operandsOfSubtraction do: [ :operand |
 		| class answer |
 		class := operand class.
 		answer := VMPrimitiveOverrides respondsToAsDateAndTime: operand.
-		(class == Date or: [ class == DateAndTime or: [ class == Duration ] ])
+		(shortcut includes: class)
 			ifTrue: [ self assert: answer equals: (operand respondsTo: #asDateAndTime) ]
-			ifFalse: [ self assert: answer isNil ] ]
+			ifFalse: [ self assert: answer isNil ] ].
+	"every class of the shortcut is among the operands"
+	self assert: (shortcut allSatisfy: [ :class | self operandsOfSubtraction anySatisfy: [ :operand | operand class == class ] ])
 ]
 
 { #category : 'tests' }
@@ -362,12 +374,68 @@ VMPrimitiveOverridesDateTest >> testSubtractionWithAnExtension [
 	receivers := (self dates first: 10) , (self dateAndTimes first: 10).
 	operands := { 3 days. 1 hours negated. (Duration seconds: 100 nanoSeconds: 999999999). Date today. 3 }.
 	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3 days) equals: false.
+	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3) equals: false.
 	Magnitude compile: 'asDateAndTime
 	^ DateAndTime year: 2000 month: 1 day: 1 hour: 0 minute: 0 second: 0 offset: Duration zero' classified: '*VM-Plugins-Primitives-Overrides-Tests'.
 	[
 	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3 days) equals: true.
 	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3 days) equals: (3 days respondsTo: #asDateAndTime).
+	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3) equals: true.
+	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3) equals: (3 respondsTo: #asDateAndTime).
 	receivers do: [ :receiver | operands do: [ :operand | self assertSameAnswer: [ :each | each - operand ] for: receiver ] ] ]
 		ensure: [ Magnitude removeSelector: #asDateAndTime ].
-	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3 days) equals: false
+	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3 days) equals: false.
+	self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: 3) equals: false
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesDateTest >> testFastPathsRun [
+	"The fast paths answer, rather than leave the work to Pharo's code, for the days of the years 1 to 3000 and the counts of every day: a test that the comparisons do not only compare Pharo's code with itself"
+
+	| offsets |
+	offsets := self offsets first: 7.
+	(self julianDays first: 200) do: [ :jdn |
+		| date |
+		date := Date starting: (DateAndTime basicNew setJdn: jdn seconds: 43200 nano: 0 offset: (offsets atRandom: random); yourself).
+		#( 0 1 31 365 1000 ) do: [ :count |
+			self assert: (date start midnightAfterDaysOrNil: count) notNil.
+			self assert: (date start midnightAfterMonthsOrNil: count offset: date start offset) notNil.
+			self assert: (date start midnightAfterMonthsOrNil: count offset: nil) notNil ] ].
+	{ Date today. DateAndTime now. 3 days. Month current. Week current. Year current. Timespan current. 3 } do: [ :operand |
+		self assert: (VMPrimitiveOverrides respondsToAsDateAndTime: operand) notNil ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesDateTest >> testHelpersOutOfTheRange [
+	"The helpers leave to Pharo's code the days out of the range, the counts that are not SmallIntegers or that are too large, and the offsets that are not Durations"
+
+	| inRange |
+	inRange := Date year: 2020 month: 6 day: 15.
+	{ Date year: -500 month: 3 day: 1. Date year: 3000000 month: 3 day: 1 } do: [ :date |
+		self assert: (date start midnightAfterDaysOrNil: 1) isNil.
+		self assert: (date start midnightAfterMonthsOrNil: 1 offset: date start offset) isNil.
+		self assert: (date start midnightAfterMonthsOrNil: 1 offset: nil) isNil ].
+	{ 2 raisedTo: 70. 1 / 2. 1.5. nil } do: [ :count |
+		self assert: (inRange start midnightAfterDaysOrNil: count) isNil.
+		self assert: (inRange start midnightAfterMonthsOrNil: count offset: nil) isNil ].
+	self assert: (inRange start midnightAfterDaysOrNil: 1000000000) isNil.
+	self assert: (inRange start midnightAfterMonthsOrNil: 40000001 offset: nil) isNil.
+	self assert: (inRange start midnightAfterMonthsOrNil: -40000001 offset: nil) isNil.
+	self assert: (inRange start midnightAfterMonthsOrNil: 1 offset: 3600) isNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesDateTest >> testSwitch [
+	"VMPrimitiveOverrides class>>#active, which the overrides of dates read, follows hidden:"
+
+	VMPrimitiveOverrides hidden: true.
+	self assert: VMPrimitiveOverrides hidden.
+	self assert: VMPrimitiveOverrides active equals: false.
+	VMPrimitiveOverrides hidden: false.
+	self deny: VMPrimitiveOverrides hidden.
+	self assert: VMPrimitiveOverrides active equals: true.
+	self assert: (VMPrimitiveOverrides class >> #active) isQuick.
+	"as after a load"
+	VMPrimitiveOverrides initialize.
+	self assert: VMPrimitiveOverrides active equals: true
 ]

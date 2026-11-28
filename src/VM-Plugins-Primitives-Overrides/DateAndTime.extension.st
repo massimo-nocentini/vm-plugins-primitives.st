@@ -16,7 +16,7 @@ DateAndTime >> dayMonthYearDo: aBlock [
 	"Override of Pharo's method (System-Time): for a DateAndTime, not of a subclass, the code below with the julian day number of DateAndTime>>#julianDayNumber and #julianDayOffset computed in place, the floor of the quotient as //; else, and when hidden, Pharo's code below, unchanged, runs"
 
 	| l n i j monthDay month fullYear |
-	(self class == DateAndTime and: [ VMPrimitiveOverrides hidden not ]) ifTrue: [
+	(self class == DateAndTime and: [ VMPrimitiveOverrides active == true ]) ifTrue: [
 		"DateAndTime>>#julianDayNumber and #julianDayOffset, with the floor of the quotient as //"
 		l := julianDayNumber + (seconds + offset asSeconds // SecondsInDay) + 68569.
 		n := 4 * l // 146097.
@@ -53,17 +53,16 @@ DateAndTime >> + operand [
 	"Override of Pharo's method (System-Time): for a Duration, its days, seconds and nanoseconds are the ticks of Duration>>#ticks, without the Array; else Pharo's code below, unchanged, runs"
 
 	| durationTicks |
-	VMPrimitiveOverrides hidden ifFalse: [
-		operand class == Duration ifTrue: [
-			| days durationSeconds |
-			durationSeconds := operand asSeconds.
-			days := durationSeconds quo: SecondsInDay.
-			^ self class basicNew
-				  setJdn: julianDayNumber + days
-				  seconds: seconds + (durationSeconds - (days * SecondsInDay))
-				  nano: nanos + operand nanoSeconds
-				  offset: self offset;
-				  yourself ] ].
+	(VMPrimitiveOverrides active == true and: [ operand class == Duration ]) ifTrue: [
+		| days durationSeconds |
+		durationSeconds := operand asSeconds.
+		days := durationSeconds quo: SecondsInDay.
+		^ self class basicNew
+			  setJdn: julianDayNumber + days
+			  seconds: seconds + (durationSeconds - (days * SecondsInDay))
+			  nano: nanos + operand nanoSeconds
+			  offset: self offset;
+			  yourself ].
 	durationTicks := operand asDuration ticks.
 	^ self class basicNew
 		setJdn: julianDayNumber + durationTicks first
