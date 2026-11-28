@@ -1,5 +1,5 @@
 "
-I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors. My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, and random ones of 30 to 50,000 bits, with and without a common factor; also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
+I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors; when Pharo's code answers an operand itself (`gcd: 0`, a multiple, an equal Integer), so does the override. My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, random ones of 30 to 50,000 bits, with and without a common factor, and exact multiples with large quotients (factorials, the division step of Burnikel & Ziegler); also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
 "
 Class {
 	#name : 'VMPrimitiveOverridesGcdTest',
@@ -27,11 +27,14 @@ VMPrimitiveOverridesGcdTest >> answerOf: aBlock [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesGcdTest >> assertGcdOf: x and: y [
-	"x gcd: y answers, with the primitive, what Pharo's code answers"
+	"x gcd: y answers, with the primitive, what Pharo's code answers; the same object when Pharo's is x or y"
 
-	self
-		assert: (self answerOf: [ x gcd: y ])
-		equals: (self pharo: [ self answerOf: [ x gcd: y ] ])
+	| pharo answer |
+	pharo := self pharo: [ self answerOf: [ x gcd: y ] ].
+	answer := self answerOf: [ x gcd: y ].
+	self assert: answer equals: pharo.
+	(pharo first = #value and: [ pharo second class ~~ SmallInteger and: [ pharo second == x or: [ pharo second == y ] ] ]) ifTrue: [
+		self assert: answer second identicalTo: pharo second ]
 ]
 
 { #category : 'data' }
@@ -136,6 +139,45 @@ VMPrimitiveOverridesGcdTest >> testEdgeCases [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testGate [
+	"gcd: asks gcdSmallBytes, a class variable, not the session check of #plugins: nil when hidden or without the primitive (no failing call then), 8 on Cog, where Pharo's code is faster for a LargeInteger of at most 8 bytes and a SmallInteger, else 0"
+
+	self assert: ((Integer >> #gcd:) messages includes: #gcdSmallBytes).
+	self deny: ((Integer >> #gcd:) messages includes: #hidden).
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self assert: VMPrimitiveOverrides gcdSmallBytes isNil ].
+	self assert: VMPrimitiveOverrides gcdSmallBytes equals: (Smalltalk vm isRunningCogit
+			 ifTrue: [ 8 ]
+			 ifFalse: [ 0 ]).
+	self assert: (self pharo: [ VMPrimitiveOverrides gcdSmallBytes ]) isNil.
+	self assert: VMPrimitiveOverrides gcdSmallBytes notNil.
+	VMPrimitiveOverrides startUp: true.
+	self assert: VMPrimitiveOverrides gcdSmallBytes notNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testIdentity [
+	"An operand that is the gcd is answered itself, as Pharo's code answers it: gcd: 0, gcd: of a multiple (with a small quotient, or a large one, Burnikel & Ziegler's division), gcd: of an equal Integer (the argument)"
+
+	| x y |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	#( 100 1000 50000 ) do: [ :bits |
+		x := (2 raisedTo: bits) + 1.
+		y := x copy.
+		self assert: (x gcd: 0) identicalTo: x.
+		self assert: (x gcd: y) identicalTo: y.
+		self assert: (y gcd: x) identicalTo: x.
+		self assert: (x * 3 gcd: x) identicalTo: x.
+		self assert: (x * (2 raisedTo: bits * 2) + x gcd: x) identicalTo: x.
+		self assert: (x negated * 7 gcd: x) identicalTo: x.
+		self assert: (x gcd: x * 5) identicalTo: x.
+		self assert: (x negated gcd: 0) equals: x.
+		self deny: (x negated gcd: 0) == x ].
+	x := 3000 factorial.
+	self assert: (6000 factorial gcd: x) identicalTo: x.
+	self assert: 6000 factorial / x equals: ((3001 to: 6000) inject: 1 into: [ :p :k | p * k ])
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesGcdTest >> testNotIntegers [
 	"Fractions, Floats, nil and unnormalized LargeIntegers: the primitive fails, and Pharo's code answers or signals its error"
 
@@ -172,7 +214,20 @@ VMPrimitiveOverridesGcdTest >> testRandom [
 	2 timesRepeat: [
 		| g |
 		g := self random: random bits: 1000.
-		self assertGcdOf: (self random: random bits: 50000) * g and: (self random: random bits: 49000) * g ]
+		self assertGcdOf: (self random: random bits: 50000) * g and: (self random: random bits: 49000) * g ].
+	"exact multiples with large quotients: one division step, Burnikel & Ziegler's when both are long"
+	#( 100 3000 10000 ) do: [ :bits |
+		| g |
+		g := self random: random bits: bits.
+		#( 1 64 3000 20000 ) do: [ :qBits |
+			| q |
+			q := self random: random bits: qBits.
+			self assertGcdOf: g * q and: g.
+			self assertGcdOf: g and: g * q.
+			self assertGcdOf: g * q + 1 and: g.
+			self assertGcdOf: (g * q) negated and: g negated ] ].
+	#( #( 3000 1500 ) #( 6000 3000 ) #( 1000 999 ) ) do: [ :pair |
+		self assertGcdOf: pair first factorial and: pair last factorial ]
 ]
 
 { #category : 'tests' }

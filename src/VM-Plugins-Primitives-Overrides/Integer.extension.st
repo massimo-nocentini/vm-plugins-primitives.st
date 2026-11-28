@@ -36,12 +36,13 @@ Integer class >> readFrom: aStringOrStream ifFail: aBlock [
 Integer >> gcd: anInteger [
 	"See Knuth, Vol 2, 4.5.2, Algorithm L"
 
-	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind the gcd: of LargeIntegers (the arithmetic of Fractions, lcm:): for an Integer argument the LargeIntegers plugin computes the gcd (primDigitGcd:, the same algorithm in C), which is the answer of the code below; else, and when the primitive fails, Pharo's code below, unchanged, runs"
+	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind the gcd: of LargeIntegers (the arithmetic of Fractions, lcm:): for an Integer argument the LargeIntegers plugin computes the gcd (primDigitGcd:, the same algorithm in C), which is the answer of the code below, the same object when that is an operand (gcd: 0, of a multiple); else, and when the primitive fails, Pharo's code below, unchanged, runs. So does a receiver of at most VMPrimitiveOverrides gcdSmallBytes bytes with a SmallInteger argument of magnitude below 2 raisedTo: 14 (on Cog, whose JIT runs that code faster than the call), and every gcd: when gcdSmallBytes is nil (hidden, no primitive)"
 
 	"Initialize"
 	| higher u v k uHat vHat a b c d vPrime vPrimePrime q t |
-	VMPrimitiveOverrides hidden ifFalse: [
-		(self primDigitGcd: anInteger) ifNotNil: [ :gcd | ^ gcd ] ].
+	VMPrimitiveOverrides gcdSmallBytes ifNotNil: [ :smallBytes |
+		(anInteger class == SmallInteger and: [ anInteger < 16384 and: [ anInteger > -16384 and: [ self bytesCount <= smallBytes ] ] ]) ifFalse: [
+			(self primDigitGcd: anInteger) ifNotNil: [ :gcd | ^ gcd ] ] ].
 	higher := SmallInteger maxVal highBit.
 	u := self abs max: (v := anInteger abs).
 	v := self abs min: v.

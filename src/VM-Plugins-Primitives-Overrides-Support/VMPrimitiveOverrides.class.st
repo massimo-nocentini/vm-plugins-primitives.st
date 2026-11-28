@@ -10,20 +10,21 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
 - `ChunkReadStream>>#next` (Pharo 13 and later, package `VM-Plugins-Primitives-Overrides-Pharo13`) and `#basicNextChunk` (Pharo 12, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
-- `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive.
+- `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive, and so does a LargeInteger of at most 8 bytes with a SmallInteger argument below 2^14 in magnitude on Cog (`gcdSmallBytes`).
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default.
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing, reading and `gcd:` call the primitive at once: the VM remembers a primitive it did not find, and fails it at once).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`).
 
-Unloading the package removes the methods it replaced: load Pharo's packages again to get them back.
+Unloading the package removes the methods it replaced, and Pharo does not put its own back: load Pharo's packages again to get them back. Without `Integer>>#gcd:` the `gcd:` of a LargeInteger, and so the arithmetic of Fractions with a LargeInteger part, raises a MessageNotUnderstood until then.
 "
 Class {
 	#name : 'VMPrimitiveOverrides',
 	#superclass : 'Object',
 	#classVars : [
 		'Base64Maps',
+		'GcdSmallBytes',
 		'Hidden',
 		'Plugins',
 		'PluginsSession'
@@ -142,6 +143,13 @@ VMPrimitiveOverrides class >> hasFloatPrinting [
 	^ self plugins at: #floatPrinting
 ]
 
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> gcdSmallBytes [
+	"Sent by Integer>>#gcd: before its primitive. nil: Pharo's code must run (hidden, or a VM whose LargeIntegers plugin has no primDigitGcd, whose failing call would cost more than the gcd of small operands); else the byte count up to which a LargeInteger receiver with a SmallInteger argument below 2 raisedTo: 14 in magnitude runs Pharo's code: 8 on Cog, whose JIT computes the one SmallInteger>>#gcd: of Pharo's code for such operands, on 64-bit \\, faster than the call of the primitive (((2 raisedTo: 61) + 1) gcd: 3, 10 -> 18 ms per 100,000; from 16-bit arguments on the primitive is faster, 3 times for 57-bit ones), 0 elsewhere (the interpreter of the WebAssembly VM gains with the primitive there too). A class variable, which #updateGcd sets: a session check, as in #plugins, would cost a tenth of the cheapest gcd:"
+
+	^ GcdSmallBytes
+]
+
 { #category : 'plugins' }
 VMPrimitiveOverrides class >> hasGcd [
 	"Whether the VM's LargeIntegers plugin has primDigitGcd"
@@ -188,7 +196,8 @@ VMPrimitiveOverrides class >> hidden [
 VMPrimitiveOverrides class >> hidden: aBoolean [
 	"true: every override runs Pharo's code, as on a VM without the plugins"
 
-	Hidden := aBoolean
+	Hidden := aBoolean.
+	self updateGcd
 ]
 
 { #category : 'class initialization' }
@@ -196,7 +205,9 @@ VMPrimitiveOverrides class >> initialize [
 
 	Hidden := false.
 	Base64Maps := nil.
-	PluginsSession := nil
+	PluginsSession := nil.
+	self updateGcd.
+	SessionManager default registerUserClassNamed: self name
 ]
 
 { #category : 'plugins' }
@@ -256,6 +267,13 @@ VMPrimitiveOverrides class >> primTimSortInfo [
 	^ nil
 ]
 
+{ #category : 'system startup' }
+VMPrimitiveOverrides class >> startUp: isImageStarting [
+	"The image may start on another VM: #gcdSmallBytes again"
+
+	self updateGcd
+]
+
 { #category : 'reading' }
 VMPrimitiveOverrides class >> readNumber: aStringOrStream mode: mode [
 	"The number at the start of aStringOrStream, a ByteString or a ReadStream (exactly) on one, as NumberParser reads it (mode 0, nextNumber with the setting maxExponent; mode 1, nextIntegerBase: 10), the stream left after it, when the UtilsPlugin reads it (ReadStream>>#primNextNumberMode:maxExponent:); else nil, the stream unchanged"
@@ -289,6 +307,24 @@ VMPrimitiveOverrides class >> stringClasses [
 		  ByteSymbol.
 		  WideString.
 		  WideSymbol }
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveOverrides class >> unload [
+
+	SessionManager default unregisterClassNamed: self name
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> updateGcd [
+	"Set #gcdSmallBytes from the switch, the VM's plugin and its JIT"
+
+	GcdSmallBytes := (self hidden not and: [ self hasGcd ])
+		                 ifTrue: [
+			                 Smalltalk vm isRunningCogit
+				                 ifTrue: [ 8 ]
+				                 ifFalse: [ 0 ] ]
+		                 ifFalse: [ nil ]
 ]
 
 { #category : 'switch' }
