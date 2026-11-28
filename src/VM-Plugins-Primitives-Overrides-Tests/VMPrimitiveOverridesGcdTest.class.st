@@ -1,5 +1,5 @@
 "
-I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors; when Pharo's code answers an operand itself (`gcd: 0`, a multiple, an equal Integer), so does the override. My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, random ones of 30 to 50,000 bits, with and without a common factor, and exact multiples with large quotients (factorials, the division step of Burnikel & Ziegler); also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
+I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors; the override answers an operand itself exactly when Pharo's code does (`gcd: 0`, a multiple, an equal Integer: the operand of the smaller magnitude, the argument for equal ones, when it is a LargePositiveInteger). Both paths of the override run on every VM: the primitive, and Euclid's steps that Cog takes for a receiver of 8 bytes and a SmallInteger (`testSmallPaths` sets `gcdSmallBytes` to 8 and to 0). My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, random ones of 30 to 50,000 bits, with and without a common factor, and exact multiples with large quotients (factorials, the division step of Burnikel & Ziegler); also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
 "
 Class {
 	#name : 'VMPrimitiveOverridesGcdTest',
@@ -27,14 +27,24 @@ VMPrimitiveOverridesGcdTest >> answerOf: aBlock [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesGcdTest >> assertGcdOf: x and: y [
-	"x gcd: y answers, with the primitive, what Pharo's code answers; the same object when Pharo's is x or y"
+	"x gcd: y answers, with the primitive, what Pharo's code answers; the same object when Pharo's is x or y, and x or y only when Pharo's is"
+
+	self assertGcdOf: x and: y smallBytes: nil
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesGcdTest >> assertGcdOf: x and: y smallBytes: smallBytes [
+	"As #assertGcdOf:and:, the override running with gcdSmallBytes set to smallBytes unless it is nil (#pharo: sets it back)"
 
 	| pharo answer |
 	pharo := self pharo: [ self answerOf: [ x gcd: y ] ].
+	smallBytes ifNotNil: [ VMPrimitiveOverrides classPool at: #GcdSmallBytes put: smallBytes ].
 	answer := self answerOf: [ x gcd: y ].
+	VMPrimitiveOverrides updateGcd.
 	self assert: answer equals: pharo.
-	(pharo first = #value and: [ pharo second class ~~ SmallInteger and: [ pharo second == x or: [ pharo second == y ] ] ]) ifTrue: [
-		self assert: answer second identicalTo: pharo second ]
+	(pharo first = #value and: [ pharo second class ~~ SmallInteger ]) ifTrue: [
+		self assert: answer second == x equals: pharo second == x.
+		self assert: answer second == y equals: pharo second == y ]
 ]
 
 { #category : 'data' }
@@ -171,10 +181,75 @@ VMPrimitiveOverridesGcdTest >> testIdentity [
 		self assert: (x negated * 7 gcd: x) identicalTo: x.
 		self assert: (x gcd: x * 5) identicalTo: x.
 		self assert: (x negated gcd: 0) equals: x.
-		self deny: (x negated gcd: 0) == x ].
+		self deny: (x negated gcd: 0) == x.
+		"equal magnitudes: the argument's, a new one for a negative argument, as its abs in Pharo's code"
+		self assert: (x gcd: x negated) equals: x.
+		self deny: (x gcd: x negated) == x.
+		self assert: (x negated gcd: x) identicalTo: x.
+		self assert: (x * 3 negated gcd: x) identicalTo: x.
+		self deny: (x * 3 gcd: x negated) == x ].
+	x := 2 raisedTo: 60.
+	self assert: (x gcd: SmallInteger minVal) equals: x.
+	self deny: (x gcd: SmallInteger minVal) == x.
 	x := 3000 factorial.
 	self assert: (6000 factorial gcd: x) identicalTo: x.
 	self assert: 6000 factorial / x equals: ((3001 to: 6000) inject: 1 into: [ :p :k | p * k ])
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testSmallPaths [
+	"Receivers of 7 to 9 bytes around 2^60, 2^62, 2^63 and 2^64, of both signs, with SmallIntegers of 1 to 60 bits (random, powers of two, their neighbours, multiples, SmallInteger minVal and maxVal, 0): Pharo's answers with gcdSmallBytes 8 (Cog's Euclid steps, then the primitive when two steps leave operands of 20 bits or more) and 0 (the primitive), whatever the VM"
+
+	| random receivers arguments saved |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	random := Random seed: 20261129.
+	receivers := OrderedCollection new.
+	#( 60 61 62 63 64 ) do: [ :bits |
+		receivers
+			add: (2 raisedTo: bits);
+			add: (2 raisedTo: bits) - 1;
+			add: (2 raisedTo: bits) + 1;
+			add: (2 raisedTo: bits) - 3;
+			add: (2 raisedTo: bits - 2) * 3;
+			add: (self random: random bits: bits);
+			add: (self random: random bits: bits) ].
+	receivers := (receivers select: [ :each | each > SmallInteger maxVal ]) , (receivers collect: [ :each | each negated ]).
+	receivers := receivers select: [ :each | each class ~~ SmallInteger ].
+	arguments := OrderedCollection new.
+	arguments addAll: #( 0 1 -1 2 3 -3 7 1000 16383 16384 -16384 1048575 1048576 1048577 ).
+	arguments
+		add: SmallInteger maxVal;
+		add: SmallInteger minVal;
+		add: SmallInteger minVal + 1.
+	#( 8 14 20 21 24 31 40 50 59 ) do: [ :bits |
+		arguments
+			add: (2 raisedTo: bits);
+			add: (2 raisedTo: bits) + 1;
+			add: (2 raisedTo: bits) * 3 negated;
+			add: (self random: random bits: bits);
+			add: (self random: random bits: bits) negated ].
+	saved := VMPrimitiveOverrides gcdSmallBytes.
+	self assert: (VMPrimitiveOverrides classPool includesKey: #GcdSmallBytes).
+	[
+	#( 8 0 ) do: [ :smallBytes |
+		receivers do: [ :x |
+			arguments do: [ :y |
+				self assertGcdOf: x and: y smallBytes: smallBytes.
+				self assertGcdOf: x and: x * y smallBytes: smallBytes.
+				"what Cog's steps run into: a multiple of y plus a small remainder"
+				y = 0 ifFalse: [ self assertGcdOf: x // y * y + (y // 3) and: y smallBytes: smallBytes ] ] ].
+		"the reviewers' shapes"
+		{
+			((2 raisedTo: 63) - 1) -> (2 raisedTo: 31).
+			((2 raisedTo: 63) - 1) -> ((2 raisedTo: 31) + 1).
+			((2 raisedTo: 63) - 3) -> (2 raisedTo: 31).
+			((2 raisedTo: 61) + 1) -> (2 raisedTo: 59).
+			((2 raisedTo: 61) * 3) -> ((2 raisedTo: 40) * 3).
+			((2 raisedTo: 61) * 3) -> ((2 raisedTo: 14) * 3) } do: [ :pair |
+			self assertGcdOf: pair key and: pair value smallBytes: smallBytes.
+			self assertGcdOf: pair key negated and: pair value negated smallBytes: smallBytes ] ] ] ensure: [
+		VMPrimitiveOverrides updateGcd ].
+	self assert: VMPrimitiveOverrides gcdSmallBytes equals: saved
 ]
 
 { #category : 'tests' }

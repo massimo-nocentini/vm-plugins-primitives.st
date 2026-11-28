@@ -36,13 +36,19 @@ Integer class >> readFrom: aStringOrStream ifFail: aBlock [
 Integer >> gcd: anInteger [
 	"See Knuth, Vol 2, 4.5.2, Algorithm L"
 
-	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind the gcd: of LargeIntegers (the arithmetic of Fractions, lcm:): for an Integer argument the LargeIntegers plugin computes the gcd (primDigitGcd:, the same algorithm in C), which is the answer of the code below, the same object when that is an operand (gcd: 0, of a multiple); else, and when the primitive fails, Pharo's code below, unchanged, runs. So does a receiver of at most VMPrimitiveOverrides gcdSmallBytes bytes with a SmallInteger argument of magnitude below 2 raisedTo: 14 (on Cog, whose JIT runs that code faster than the call), and every gcd: when gcdSmallBytes is nil (hidden, no primitive)"
+	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind the gcd: of LargeIntegers (the arithmetic of Fractions, lcm:): for an Integer argument the LargeIntegers plugin computes the gcd (primDigitGcd:, the same algorithm in C), which is the answer of the code below, the same object when that is the operand of the smaller magnitude (gcd: 0, of a multiple, of an equal Integer: the argument); else, and when the primitive fails, Pharo's code below, unchanged, runs, and so it does for every gcd: when VMPrimitiveOverrides gcdSmallBytes is nil (hidden, no primitive). On Cog (gcdSmallBytes 8) a receiver of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps of the last line of Pharo's code (SmallInteger>>#gcd:) after one remainder of the receiver, which the JIT computes on 64-bit integers, faster than a call of the primitive and than the steps of Pharo's code before them; the primitive only when the two first steps leave both operands of 20 bits or more, whose Euclid is longer than the call"
 
 	"Initialize"
 	| higher u v k uHat vHat a b c d vPrime vPrimePrime q t |
 	VMPrimitiveOverrides gcdSmallBytes ifNotNil: [ :smallBytes |
-		(anInteger class == SmallInteger and: [ anInteger < 16384 and: [ anInteger > -16384 and: [ self bytesCount <= smallBytes ] ] ]) ifFalse: [
-			(self primDigitGcd: anInteger) ifNotNil: [ :gcd | ^ gcd ] ] ].
+		(smallBytes > 0 and: [ anInteger class == SmallInteger and: [ anInteger ~= 0 and: [ self bytesCount = smallBytes and: [ (self byteAt: smallBytes) < 128 ] ] ] ])
+			ifTrue: [
+				v := self \\ (u := anInteger).
+				v = 0 ifFalse: [ v := u \\ (u := v) ].
+				(v >= 1048576 or: [ v <= -1048576 ]) ifTrue: [ (u primDigitGcd: v) ifNotNil: [ :gcd | ^ gcd ] ].
+				[ v = 0 ] whileFalse: [ v := u \\ (u := v) ].
+				^ u abs ]
+			ifFalse: [ (self primDigitGcd: anInteger) ifNotNil: [ :gcd | ^ gcd ] ] ].
 	higher := SmallInteger maxVal highBit.
 	u := self abs max: (v := anInteger abs).
 	v := self abs min: v.
