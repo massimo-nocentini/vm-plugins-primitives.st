@@ -36,16 +36,16 @@ Integer class >> readFrom: aStringOrStream ifFail: aBlock [
 Integer >> gcd: anInteger [
 	"See Knuth, Vol 2, 4.5.2, Algorithm L"
 
-	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind the gcd: of LargeIntegers (the arithmetic of Fractions, lcm:): for an Integer argument the LargeIntegers plugin computes the gcd (primDigitGcd:, the same algorithm in C), which is the answer of the code below, the same object when that is the operand of the smaller magnitude (gcd: 0, of a multiple, of an equal Integer: the argument); else, and when the primitive fails, Pharo's code below, unchanged, runs, and so it does for every gcd: when VMPrimitiveOverrides gcdSmallBytes is nil (hidden, no primitive). On Cog (gcdSmallBytes 8) a receiver of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps of the last line of Pharo's code (SmallInteger>>#gcd:) after one remainder of the receiver, which the JIT computes on 64-bit integers, faster than a call of the primitive and than the steps of Pharo's code before them; the primitive only when the two first steps leave both operands of 20 bits or more, whose Euclid is longer than the call"
+	"Override of Pharo's method (VM-Plugins-Primitives-Overrides), behind the gcd: of LargeIntegers (the arithmetic of Fractions, lcm:): for an Integer argument the LargeIntegers plugin computes the gcd (primDigitGcd:, the same algorithm in C), which is the answer of the code below, the same object when that is the operand of the smaller magnitude (gcd: 0, of a multiple, of an equal Integer: the argument); else, and when the primitive fails, Pharo's code below, unchanged, runs, and so it does for every gcd: when VMPrimitiveOverrides gcdSmallBytes is nil (hidden, no primitive). On 64-bit Cog (gcdSmallBytes 8) a normalized receiver of 8 bytes below 2^63 in magnitude (its top byte from 16 to 127: from 2^60 on) with a nonzero SmallInteger argument takes Euclid's steps of the last line of Pharo's code (SmallInteger>>#gcd:) after one remainder of the receiver, which the JIT computes on 64-bit integers, faster than a call of the primitive and than the steps of Pharo's code before them; after two steps that leave operands of 9 bits or more it calls the primitive on those two SmallIntegers, whose call (Stein's steps on machine words, no digits, no calls of the VM) costs less than one step of SmallInteger>>#gcd: and the setup of Pharo's code that this path skips, so that a Euclid that would end one step later is not slower either"
 
 	"Initialize"
 	| higher u v k uHat vHat a b c d vPrime vPrimePrime q t |
 	VMPrimitiveOverrides gcdSmallBytes ifNotNil: [ :smallBytes |
-		(smallBytes > 0 and: [ anInteger class == SmallInteger and: [ anInteger ~= 0 and: [ self bytesCount = smallBytes and: [ (self byteAt: smallBytes) < 128 ] ] ] ])
+		(smallBytes > 0 and: [ anInteger class == SmallInteger and: [ anInteger ~= 0 and: [ self bytesCount = smallBytes and: [ (k := self byteAt: smallBytes) < 128 and: [ k >= 16 ] ] ] ] ])
 			ifTrue: [
 				v := self \\ (u := anInteger).
 				v = 0 ifFalse: [ v := u \\ (u := v) ].
-				(v >= 1048576 or: [ v <= -1048576 ]) ifTrue: [ (u primDigitGcd: v) ifNotNil: [ :gcd | ^ gcd ] ].
+				(v >= 256 or: [ v <= -256 ]) ifTrue: [ (u primDigitGcd: v) ifNotNil: [ :gcd | ^ gcd ] ].
 				[ v = 0 ] whileFalse: [ v := u \\ (u := v) ].
 				^ u abs ]
 			ifFalse: [ (self primDigitGcd: anInteger) ifNotNil: [ :gcd | ^ gcd ] ] ].

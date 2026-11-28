@@ -1,5 +1,5 @@
 "
-I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors; the override answers an operand itself exactly when Pharo's code does (`gcd: 0`, a multiple, an equal Integer: the operand of the smaller magnitude, the argument for equal ones, when it is a LargePositiveInteger). Both paths of the override run on every VM: the primitive, and Euclid's steps that Cog takes for a receiver of 8 bytes and a SmallInteger (`testSmallPaths` sets `gcdSmallBytes` to 8 and to 0). My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, random ones of 30 to 50,000 bits, with and without a common factor, and exact multiples with large quotients (factorials, the division step of Burnikel & Ziegler); also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
+I check the override of `Integer>>#gcd:` (the gcd of a LargeInteger receiver): for every pair of my integers, both orders, the answer and its class are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, and so are the errors; the override answers an operand itself exactly when Pharo's code does (`gcd: 0`, a multiple, an equal Integer: the operand of the smaller magnitude, the argument for equal ones, when it is a LargePositiveInteger). Both paths of the override run on every VM: the primitive, and Euclid's steps that Cog takes for a receiver of 8 bytes and a SmallInteger (`testSmallPaths` sets `gcdSmallBytes` to 8 and to 0, with unnormalized 8-byte receivers and pairs whose Euclid ends soon after Cog's two steps); on 64-bit Cog `testSmallPathsSpeed` requires those pairs not to be slower than Pharo's code, one by one. My integers: zero, one, the SmallIntegers and LargeIntegers around `SmallInteger maxVal`, `minVal`, 2^62, 2^64 and 2^128 of both signs, factorials, Fibonacci numbers (all quotients 1), powers of two times odd numbers, random ones of 30 to 50,000 bits, with and without a common factor, and exact multiples with large quotients (factorials, the division step of Burnikel & Ziegler); also Fractions, Floats and unnormalized LargeIntegers as receiver or argument, where the primitive fails and Pharo's code answers. Without the `primDigitGcd` primitive the override always runs Pharo's code, and the comparisons skip.
 "
 Class {
 	#name : 'VMPrimitiveOverridesGcdTest',
@@ -121,6 +121,21 @@ VMPrimitiveOverridesGcdTest >> tearDown [
 ]
 
 { #category : 'data' }
+VMPrimitiveOverridesGcdTest >> unnormalizedEightBytes [
+	"LargeIntegers of 8 bytes whose value a SmallInteger holds (Cog's path must not take them): 0, 1, 2^50, 2^56 + 1 and SmallInteger maxVal, of both signs, and minVal as a LargeNegativeInteger"
+
+	| answers |
+	answers := OrderedCollection new.
+	{ 0. 1. 2 raisedTo: 50. (2 raisedTo: 56) + 1. SmallInteger maxVal. SmallInteger maxVal + 1 } do: [ :value |
+		{ LargePositiveInteger. LargeNegativeInteger } do: [ :class |
+			| x |
+			x := class new: 8.
+			1 to: 8 do: [ :i | x byteAt: i put: (value byteAt: i) ].
+			(class == LargePositiveInteger and: [ value > SmallInteger maxVal ]) ifFalse: [ answers add: x ] ] ].
+	^ answers
+]
+
+{ #category : 'data' }
 VMPrimitiveOverridesGcdTest >> unnormalized [
 	"LargeIntegers that the arithmetic of the image never answers: a zero byte on top, or a value that a SmallInteger holds"
 
@@ -150,12 +165,12 @@ VMPrimitiveOverridesGcdTest >> testEdgeCases [
 
 { #category : 'tests' }
 VMPrimitiveOverridesGcdTest >> testGate [
-	"gcd: asks gcdSmallBytes, a class variable, not the session check of #plugins: nil when hidden or without the primitive (no failing call then), 8 on Cog, where Pharo's code is faster for a LargeInteger of at most 8 bytes and a SmallInteger, else 0"
+	"gcd: asks gcdSmallBytes, a class variable, not the session check of #plugins: nil when hidden or without the primitive (no failing call then), 8 on 64-bit Cog, which takes Euclid's steps for a LargeInteger of 8 bytes and a SmallInteger, else 0"
 
 	self assert: ((Integer >> #gcd:) messages includes: #gcdSmallBytes).
 	self deny: ((Integer >> #gcd:) messages includes: #hidden).
 	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self assert: VMPrimitiveOverrides gcdSmallBytes isNil ].
-	self assert: VMPrimitiveOverrides gcdSmallBytes equals: (Smalltalk vm isRunningCogit
+	self assert: VMPrimitiveOverrides gcdSmallBytes equals: ((Smalltalk vm isRunningCogit and: [ Smalltalk wordSize = 8 ])
 			 ifTrue: [ 8 ]
 			 ifFalse: [ 0 ]).
 	self assert: (self pharo: [ VMPrimitiveOverrides gcdSmallBytes ]) isNil.
@@ -196,9 +211,60 @@ VMPrimitiveOverridesGcdTest >> testIdentity [
 	self assert: 6000 factorial / x equals: ((3001 to: 6000) inject: 1 into: [ :p :k | p * k ])
 ]
 
+{ #category : 'data' }
+VMPrimitiveOverridesGcdTest >> smallShapes: random [
+	"Pairs of an 8-byte LargeInteger below 2^63 and a SmallInteger whose gcd, of 8 to 50 bits, ends Euclid one to three steps after the two that Cog's path takes before the primitive (the reviewers' shapes): x = q a + 2 r with a = 3 r (three steps), a = 2 r and x = q a + r (two), a = 5 r and x = q a + 3 r (four), and g m with g n for small n"
+
+	| pairs |
+	pairs := OrderedCollection new.
+	#( 8 9 20 21 40 55 ) do: [ :rBits |
+		| r |
+		r := self random: random bits: rBits.
+		#( #( 3 2 ) #( 2 1 ) #( 5 3 ) ) do: [ :ab |
+			| a q |
+			a := ab first * r.
+			q := (1 bitShift: 61) // a + (random nextInteger: (1 bitShift: 61) // a).
+			pairs add: q * a + (ab second * r) -> a ] ].
+	#( 8 12 20 24 30 40 50 ) do: [ :gBits |
+		#( 2 3 5 7 12 30 100 1000 ) do: [ :n |
+			| g m |
+			g := self random: random bits: gBits.
+			g * n <= SmallInteger maxVal ifTrue: [
+				m := (1 bitShift: 61) // g + (random nextInteger: (1 bitShift: 61) // g).
+				pairs add: g * m -> (g * n) ] ] ].
+	^ pairs select: [ :pair | pair key class == LargePositiveInteger and: [ pair key < (2 raisedTo: 63) and: [ pair value class == SmallInteger ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesGcdTest >> testSmallPathsSpeed [
+	"On Cog (gcdSmallBytes 8), no pair of #smallShapes: is slower through the override than through Pharo's code: for each pair, the fastest of eight alternating rounds of 2000 calls each way. Each pair ends Euclid one to three steps after the two that Cog's path takes before the primitive, so the call of the primitive must cost less than the steps of Pharo's code it replaces and the setup of that code; with the call of the round-3 plugin, slower, half of these pairs took 1.1 to 1.46 times Pharo's time (0.88 over all of them)"
+
+	| slower time |
+	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
+	VMPrimitiveOverrides gcdSmallBytes = 8 ifFalse: [ ^ self skip: 'Cog''s path runs on 64-bit Cog only' ].
+	time := [ :pair |
+	        | x y t |
+	        x := pair key.
+	        y := pair value.
+	        t := Time microsecondClockValue.
+	        2000 timesRepeat: [ x gcd: y ].
+	        Time microsecondClockValue - t ].
+	slower := OrderedCollection new.
+	[
+	(self smallShapes: (Random seed: 20261130)) do: [ :pair |
+		| pharo override |
+		pharo := SmallInteger maxVal.
+		override := SmallInteger maxVal.
+		8 timesRepeat: [
+			pharo := pharo min: (self pharo: [ time value: pair ]).
+			override := override min: (time value: pair) ].
+		override > pharo ifTrue: [ slower add: pair -> (override -> pharo) ] ] ] ensure: [ VMPrimitiveOverrides hidden: false ].
+	self assert: slower isEmpty description: [ 'slower than Pharo''s code (us per 2000 calls, the override -> Pharo''s): ' , slower printString ]
+]
+
 { #category : 'tests' }
 VMPrimitiveOverridesGcdTest >> testSmallPaths [
-	"Receivers of 7 to 9 bytes around 2^60, 2^62, 2^63 and 2^64, of both signs, with SmallIntegers of 1 to 60 bits (random, powers of two, their neighbours, multiples, SmallInteger minVal and maxVal, 0): Pharo's answers with gcdSmallBytes 8 (Cog's Euclid steps, then the primitive when two steps leave operands of 20 bits or more) and 0 (the primitive), whatever the VM"
+	"Receivers of 7 to 9 bytes around 2^60, 2^62, 2^63 and 2^64, of both signs, with SmallIntegers of 1 to 60 bits (random, powers of two, their neighbours, multiples, SmallInteger minVal and maxVal, 0), pairs with a large gcd whose Euclid ends soon after Cog's two steps (#smallShapes:), and unnormalized receivers of 8 bytes: Pharo's answers with gcdSmallBytes 8 (Cog's Euclid steps, then the primitive when two steps leave operands of 9 bits or more) and 0 (the primitive), whatever the VM"
 
 	| random receivers arguments saved |
 	VMPrimitiveOverrides hasGcd ifFalse: [ ^ self skip: 'the VM has no primDigitGcd in its LargeIntegers plugin' ].
@@ -216,7 +282,7 @@ VMPrimitiveOverridesGcdTest >> testSmallPaths [
 	receivers := (receivers select: [ :each | each > SmallInteger maxVal ]) , (receivers collect: [ :each | each negated ]).
 	receivers := receivers select: [ :each | each class ~~ SmallInteger ].
 	arguments := OrderedCollection new.
-	arguments addAll: #( 0 1 -1 2 3 -3 7 1000 16383 16384 -16384 1048575 1048576 1048577 ).
+	arguments addAll: #( 0 1 -1 2 3 -3 7 255 256 -256 257 1000 16383 16384 -16384 1048575 1048576 1048577 ).
 	arguments
 		add: SmallInteger maxVal;
 		add: SmallInteger minVal;
@@ -245,9 +311,21 @@ VMPrimitiveOverridesGcdTest >> testSmallPaths [
 			((2 raisedTo: 63) - 3) -> (2 raisedTo: 31).
 			((2 raisedTo: 61) + 1) -> (2 raisedTo: 59).
 			((2 raisedTo: 61) * 3) -> ((2 raisedTo: 40) * 3).
-			((2 raisedTo: 61) * 3) -> ((2 raisedTo: 14) * 3) } do: [ :pair |
+			((2 raisedTo: 61) * 3) -> ((2 raisedTo: 14) * 3).
+			1357420771787051497 -> 5497558138955.
+			2199029852651766746 -> 3298534883373.
+			2305841341934591604 -> 10485765 } do: [ :pair |
 			self assertGcdOf: pair key and: pair value smallBytes: smallBytes.
-			self assertGcdOf: pair key negated and: pair value negated smallBytes: smallBytes ] ] ] ensure: [
+			self assertGcdOf: pair key negated and: pair value negated smallBytes: smallBytes ].
+		"Euclid ending one to three steps after the two of Cog's path, with a large gcd"
+		(self smallShapes: random) do: [ :pair |
+			self assertGcdOf: pair key and: pair value smallBytes: smallBytes.
+			self assertGcdOf: pair key negated and: pair value smallBytes: smallBytes.
+			self assertGcdOf: pair key and: pair value negated smallBytes: smallBytes ].
+		"unnormalized receivers of 8 bytes: the primitive fails, and Pharo's code answers or signals its error"
+		self unnormalizedEightBytes do: [ :x |
+			{ SmallInteger minVal. SmallInteger maxVal. 0. 1. -1. 3. 256. 1048576. 2 raisedTo: 50 } do: [ :y |
+				self assertGcdOf: x and: y smallBytes: smallBytes ] ] ] ] ensure: [
 		VMPrimitiveOverrides updateGcd ].
 	self assert: VMPrimitiveOverrides gcdSmallBytes equals: saved
 ]
