@@ -141,10 +141,10 @@ Metacello new
 | 100,000 `asNumber` of Integer printStrings | 60 → 18 | 259 → 43 |
 | `NumberParser` over a text of 100,000 tokens | 101 → 32 | 448 → 99 |
 | `sourceCode` of 35,649 methods (one class in 4), best of 3 | 642 → 294 | 2751 → 795 |
-| `respondsTo:` and `canUnderstand:` of the 21,961 subclasses of Object | 72 → 33 | 175 → 59 |
-| `allImplementorsOf:` of `#printOn:`, `#initialize`, `#=` and `#ifEmpty:` | 26.5 → 13.4 | 52 → 16 |
-| 100,000 `respondsTo: #asDateAndTime` of SmallIntegers | 58 → 23 | 278 → 47 |
-| 2,000 Date subtractions (`Timespan>>#-` asks `respondsTo:`) | 2.4 → 2.1 | 7.6 → 6.2 |
+| `respondsTo:` and `canUnderstand:` of the 21,961 subclasses of Object | 72 → 37 | 180 → 67 |
+| `allImplementorsOf:` of `#printOn:`, `#initialize`, `#=` and `#ifEmpty:` | 28 → 11 | 55 → 17.5 |
+| 100,000 `respondsTo: #asDateAndTime` of SmallIntegers | 63 → 30 | 299 → 56 |
+| 2,000 Date subtractions (`Timespan>>#-` asks `respondsTo:`) | 2.5 → 2.15 | 7.9 → 6.25 |
 
 - **The ZipPlugin** in the WebAssembly node VM (pharo-vm's lane 86, Pharo 15 with these methods): gzip of 283 KB 1136 → 35 ms, gunzip ×4 308 → 20 ms, a PNG of 256² written 506 → 28 ms and read 193 → 46 ms, an `.mcz` written 468 → 125 ms. The output is the same bytes as Pharo's code.
 - **The MD5Plugin** (built only with `FEATURE_PLUGIN_MD5=ON` in pharo-vm) makes MD5 about 190 times faster, but only in an image with this package.
