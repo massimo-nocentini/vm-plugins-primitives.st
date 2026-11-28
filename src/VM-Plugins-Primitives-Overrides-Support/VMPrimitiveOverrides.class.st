@@ -8,7 +8,8 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `Float>>#printOn:base:` (behind `printOn:` and `displayString`), `Number>>#printStringBase:` (behind `printString` of Floats) and `Float>>#absPrintExactlyOn:base:` (behind `storeOn:`) let `primitive_printfloat` of the `UtilsPlugin` (version 1.3) write the shortest digits of a Float in base 10 with Pharo's layout, when the policy is the exact one;
 - `NumberParser>>#nextNumber` (behind the literals of the compiler and `NumberParser parse:`), `#nextIntegerBase:` and `#nextIntegerBase:ifFail:`, and before them `Number class>>#readFrom:` (behind `String>>#asNumber` and `Float readFrom:`), `#readFrom:ifFail:`, `Integer class>>#readFrom:base:` (behind `Integer readFrom:`) and `#readFrom:ifFail:` let `primitive_parsenumber` of the `UtilsPlugin` (version 1.3) read the decimal SmallIntegers and Floats of a ByteString or of a ReadStream on one;
 - `FastInflateStream>>#decompressBlock:with:`, `CRC class>>#update:from:to:in:`, `Adler32 class>>#update:from:to:in:`, `ZipWriteStream>>#deflateBlock:chainLength:goodMatch:`, `DeflateStream>>#updateHashTable:delta:` and `ZipEncoder>>#privateSendBlock:with:with:with:` name the primitives of the `ZipPlugin` again before Pharo's code (Pharo 12 to 14 have these pragmas, Pharo 15 removed them and the method of ZipWriteStream): gzip, zlib, zip archives, PNG and Monticello's .mcz;
-- `ChunkReadStream>>#next` (Pharo 13 and later, package `VM-Plugins-Primitives-Overrides-Pharo13`) and `#basicNextChunk` (Pharo 12, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
+- `ChunkReadStream>>#next` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`) and `#basicNextChunk` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`), behind `sourceCode` and the reading of `.st` files: a chunk in the buffer of a `ZnBufferedReadStream` is found with `primitiveIndexOfAsciiInString` and decoded by `primitiveDecode` of the `SimdUTFPlugin` (`nextChunkFrom:`);
+- `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` of `SourceFileArray` (Pharo 12 and 13, package `VM-Plugins-Primitives-Overrides-Pharo12`) and of `FilesSourcesManager` (Pharo 14 and later, package `VM-Plugins-Primitives-Overrides-Pharo14`), behind `sourceCode` and `timeStamp`, keep the buffer of the read-only copy of the sources instead of discarding it before every read (`readStreamOf:files:queue:atFileIndex:atPosition:ifPresent:ifAbsent:`), and `SourceFile>>#getPreambleAt:`, behind `timeStamp`, looks for the `$!` in the buffer instead of refilling it at every byte it moves back (`SourceFile>>#preambleFromBufferAt:`): no primitive, the same answers;
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`.
 
@@ -119,7 +120,7 @@ VMPrimitiveOverrides class >> decodeUTF8: bytes from: start to: stop [
 
 { #category : 'chunks' }
 VMPrimitiveOverrides class >> nextChunkFrom: aStream [
-	"The next chunk of aStream, the decorated stream of a ChunkReadStream, as ChunkReadStream>>#next (Pharo 13 and later) or #basicNextChunk (Pharo 12) reads it, read from the bytes in the buffer when aStream is a SourceFile or a ZnCharacterReadStream on a ZnBufferedReadStream with a ZnUTF8Encoder; nil, having read nothing, when it cannot answer so: Pharo's code must read the chunk then"
+	"The next chunk of aStream, the decorated stream of a ChunkReadStream, as ChunkReadStream>>#next (Pharo 14 and later) or #basicNextChunk (Pharo 12 and 13) reads it, read from the bytes in the buffer when aStream is a SourceFile or a ZnCharacterReadStream on a ZnBufferedReadStream with a ZnUTF8Encoder; nil, having read nothing, when it cannot answer so: Pharo's code must read the chunk then"
 
 	self usesSimdUTF ifFalse: [ ^ nil ].
 	aStream class == SourceFile ifTrue: [ ^ aStream nextChunkFromBuffer ].
@@ -168,6 +169,47 @@ VMPrimitiveOverrides class >> hasTimSort [
 	"Whether the VM has the TimSortPlugin"
 
 	^ self plugins at: #TimSortPlugin
+]
+
+{ #category : 'loading' }
+VMPrimitiveOverrides class >> forgetPharo13Package [
+	"Sent after a load (BaselineOfVMPluginsPrimitives>>#overridesPostLoad). An earlier version of these packages had VM-Plugins-Primitives-Overrides-Pharo13, loaded in Pharo 13 and later, with the override of ChunkReadStream>>#next of Pharo 14 and later, which in Pharo 13 reads chunks otherwise than Pharo (no ]lang[ tags). In Pharo 14 and later that override is now in VM-Plugins-Primitives-Overrides-Pharo14, which takes the method over when it loads. In Pharo 12 and 13 the override is #basicNextChunk, in VM-Plugins-Primitives-Overrides-Pharo12, and ChunkReadStream>>#next still held by the old package is compiled again from Pharo's source (#pharo12ChunkNextSource, the same in Pharo 12 and 13), in Pharo's protocol. The old package, once it holds nothing, is removed (#removeFromSystem of the package unregisters its Monticello working copy too)"
+
+	| name package |
+	name := 'VM-Plugins-Primitives-Overrides-Pharo13'.
+	package := PackageOrganizer default packageNamed: name ifAbsent: [ ^ self ].
+	(SystemVersion current major <= 13 and: [ (ChunkReadStream >> #next) package == package ]) ifTrue: [
+		ChunkReadStream compile: self pharo12ChunkNextSource classified: #decorated ].
+	(package methods isEmpty and: [ package definedClasses isEmpty ]) ifFalse: [ ^ self ].
+	package removeFromSystem
+]
+
+{ #category : 'loading' }
+VMPrimitiveOverrides class >> pharo12ChunkNextSource [
+	"The source of ChunkReadStream>>#next in Pharo 12 and 13 (package System-Sources, protocol decorated), byte for byte (#forgetPharo13Package)"
+
+	^ 'next' , String cr , String cr , '    ^ self parseLangTagFor: self basicNextChunk'
+]
+
+{ #category : 'sources' }
+VMPrimitiveOverrides class >> readStreamOf: aSourcesManager files: files queue: queue atFileIndex: index atPosition: position ifPresent: presentBlock ifAbsent: absentBlock [
+	"What readStreamAtFileIndex:atPosition:ifPresent:ifAbsent: of aSourcesManager (a SourceFileArray in Pharo 12 and 13, a FilesSourcesManager in Pharo 14 and later) answers, files and queue being its instance variables files and readOnlyQueue: Pharo's steps, in Pharo's order, but one. The buffer of the read-only stream is kept, when position lies in it, instead of discarded before the stream moves to position (SourceFile>>#positionKeepingBuffer:, which does both). When position lies outside it, the buffer is discarded, as before. When it lies inside, the buffer holds the bytes that the file had there when the buffer was filled: the sources managers never write the .sources file, and write the .changes file only at its end (SourceFile>>#setToEnd before each write, the writer's buffer flushed whole), so those bytes are still the file's. The file stream under the buffer is then set again to its own position, so that it forgets an end of the file met before (libc's end-of-file flag, which BinaryFileStream>>#atEnd reports until the next seek): reads past the end of the buffer then see what was appended since. A condensed or moved file is a new file, and SourceFileArray>>#ensureOpen (FilesSourcesManager>>#closeSourceFiles) closes the read-only copies of the old one"
+
+	| rofa stream file result |
+	rofa := queue nextOrNil ifNil: [ aSourcesManager createReadOnlyFiles ].
+	rofa ifNil: [ ^ absentBlock value ].
+	stream := rofa at: index.
+	stream ifNil: [ ^ absentBlock value ].
+	file := files at: index.
+	position > file size ifTrue: [
+		aSourcesManager finishedReading: rofa from: queue.
+		^ absentBlock value ].
+	"the writer's buffer flushed when it holds bytes at position or after it"
+	file ensureWrittenPosition: position.
+	stream positionKeepingBuffer: position.
+	result := presentBlock value: stream.
+	aSourcesManager finishedReading: rofa from: queue.
+	^ result
 ]
 
 { #category : 'switch' }

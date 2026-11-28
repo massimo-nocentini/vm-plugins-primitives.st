@@ -1,5 +1,5 @@
 "
-I check the override of `ChunkReadStream`'s loop (`#next` in Pharo 13 and later, `#basicNextChunk` in Pharo 12): the chunks it reads, the errors it signals and the positions it leaves are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, on the sources of the image's methods and on random streams read through buffers of every size. Without the SimdUTFPlugin the override always runs Pharo's code, and the comparisons skip.
+I check the override of `ChunkReadStream`'s loop (`#next` in Pharo 14 and later, `#basicNextChunk` in Pharo 12 and 13, where `#next` reads language tags around it): the chunks it reads, the errors it signals and the positions it leaves are those of Pharo's code, which the same override runs with `VMPrimitiveOverrides hidden: true`, on the sources of the image's methods and on random streams read through buffers of every size. Without the SimdUTFPlugin the override always runs Pharo's code, and the comparisons skip.
 "
 Class {
 	#name : 'VMPrimitiveOverridesChunkTest',
@@ -153,16 +153,34 @@ VMPrimitiveOverridesChunkTest >> testFastPath [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesChunkTest >> testLanguageTags [
+	"A chunk followed by a ]lang[ tag: in Pharo 12 and 13, Pharo's ChunkReadStream>>#next reads the tag and its runs with the chunk (#parseLangTagFor:) and answers a WideString; in Pharo 14 and later, the tag is a chunk of its own. The same either way, through buffers of several sizes"
+
+	| bytes chunks |
+	bytes := self bytesOf: #( 'abc!]lang[(3)0!rest!' ).
+	#( 1 4 7 16 4096 ) do: [ :size |
+		chunks := self chunksOf: bytes bufferSize: size.
+		self assert: chunks equals: (self pharo: [ self chunksOf: bytes bufferSize: size ]).
+		SystemVersion current major <= 13
+			ifTrue: [
+				self assert: (chunks collect: [ :each | each first: 2 ]) asArray equals: {
+						{ 'abc'. WideString }.
+						{ 'rest'. ByteString } } ]
+			ifFalse: [
+				self assert: (chunks collect: [ :each | each first ]) asArray equals: #( 'abc' ']lang[(3)0' 'rest' ) ] ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesChunkTest >> testOverrideIsPresent [
 
 	| selector package |
-	SystemVersion current major = 12
+	SystemVersion current major <= 13
 		ifTrue: [
 			selector := #basicNextChunk.
 			package := 'VM-Plugins-Primitives-Overrides-Pharo12' ]
 		ifFalse: [
 			selector := #next.
-			package := 'VM-Plugins-Primitives-Overrides-Pharo13' ].
+			package := 'VM-Plugins-Primitives-Overrides-Pharo14' ].
 	self assert: (ChunkReadStream >> selector) package name equals: package
 ]
 
