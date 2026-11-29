@@ -196,11 +196,12 @@ Metacello new
 | `SHA256 hashMessage:` of 1,000,000 bytes | 845 → 5.3 | 4463 → 8 |
 | `SHA256 new hashStream:` of a `ZnBufferedReadStream` of 20,000 bytes (block by block) | 17.0 → 0.32 | 89 → 1.1 |
 | 1,000 HMAC-SHA256 of 32 bytes, one key | 224 → 12.5 | 1182 → 41 |
-| `allSendersOf:` of `#printOn:`, `#add:` and `#ifEmpty:` (Pharo 15; the IDE benchmark image, the images one after the other, the median of 5 runs of 3 processes; Pharo 12 to 14 ask for the index once per query already: Pharo 12 255 → 254 natively, within 2% in node) | 341 → 293 | 1088 → 883 |
-| `allReferencesTo:` of the bindings of `OrderedCollection` and `Transcript` (same) | 218 → 181 | 684 → 555 |
-| `allReferencesTo: #printString do:` (same; Pharo 12: 98 → 86 natively, 310 → 260 in node) | 111 → 95 | 329 → 282 |
-| `allSendersOf: #value:`, a special selector (same) | 286 → 265 | 1124 → 1053 |
-| `hasSelector: #add:` of the methods of Collection and its subclasses (same) | 3.0 → 1.3 | 12 → 5 |
+| `allSendersOf:` of `#printOn:`, `#add:` and `#ifEmpty:` (Pharo 15; the IDE benchmark image with the packages of master e103a14, then with these, the images one after the other, the median of 5 runs in each of 3 processes; Pharo 12 to 14 ask for the index once per query already: Pharo 12 283 → 286 and 266 → 262 natively in two series, 838 → 842 in node) | 388 → 339 | 1142 → 940 |
+| `allReferencesTo:` of the bindings of `OrderedCollection` and `Transcript` (same) | 244 → 210 | 718 → 578 |
+| `allReferencesTo: #printString do:` (same; Pharo 12: 107 → 94 natively, 332 → 282 in node) | 120.5 → 107 | 352 → 291 |
+| `allSendersOf: #value:`, a special selector (same; Pharo 12: 254 → 257 and 247 → 241 natively, 794 → 802 in node) | 308 → 293 | 1145 → 1074 |
+| `hasSelector: #add:` of the methods of Collection and its subclasses (same) | 3.1 → 1.3 | 12 → 5 |
+| `hasSelector:` of the special selectors `#+` then `#-`, and of `#y`, sent to the 137,572 methods of Object and its subclasses (same; for `#+`, the first special selector, the index alone takes 12.7 → 13.2 ms for 300,000 calls natively and 49 → 47 in node) | 638 → 632 and 419 → 366 | 2078 → 2067 and 1391 → 1244 |
 | `respondsTo:` and `canUnderstand:` of the 21,961 subclasses of Object | 72 → 39 | 183 → 72.5 |
 | `allImplementorsOf:` of `#printOn:`, `#initialize`, `#=` and `#ifEmpty:` | 27 → 11.5 | 65 → 17.5 |
 | 100,000 `respondsTo: #asDateAndTime` of SmallIntegers | 61 → 29.5 | 294 → 56.5 |
