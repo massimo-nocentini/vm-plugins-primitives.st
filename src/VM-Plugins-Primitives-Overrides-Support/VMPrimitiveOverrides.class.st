@@ -551,6 +551,13 @@ VMPrimitiveOverrides class >> hasSimdUTF [
 ]
 
 { #category : 'plugins' }
+VMPrimitiveOverrides class >> hasStringHash [
+	"Whether the VM has the MiscPrimitivePlugin with primitiveStringHash, which the override of String class>>#stringHash:initialHash: calls at once (asked by the tests)"
+
+	^ self plugin: #stringHash
+]
+
+{ #category : 'plugins' }
 VMPrimitiveOverrides class >> hasTimSort [
 	"Whether the VM has the TimSortPlugin"
 
@@ -667,6 +674,7 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #gcd put: (12 primDigitGcd: 18) = 6;
 			           at: #sha256 put: (self primSHA256: (WordArray new: 8) bytes: ByteArray new from: 1 to: 0) notNil;
 			           at: #lookup put: (self primCanUnderstand: #yourself in: Object checks: self currentLookupMethods first) == true;
+			           at: #stringHash put: (self primStringHash: 'a' initialHash: 0) == (ByteString stringHash: 'a' initialHash: 0);
 			           yourself.
 		HasSHA256 := Plugins at: #sha256.
 		PluginsSession := Smalltalk session ].
@@ -710,6 +718,14 @@ VMPrimitiveOverrides class >> primSortObjects: anArray from: start to: stop desc
 	"anArray, its elements start to stop sorted in place, or nil when the primitive failed (the TimSortPlugin of pharo-vm, docs/TimSort.md): the elements must be all numbers (SmallIntegers, Floats but NaN, LargeIntegers, compared exactly) or all strings of the classes of classes (compared by code point)"
 
 	<primitive: 'primitiveSortObjects' module: 'TimSortPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primStringHash: aString initialHash: speciesHash [
+	"The hash of the bytes of aString (an object of bytes) from speciesHash (a SmallInteger), what ByteString class>>#stringHash:initialHash: answers, or nil when the primitive failed (a VM without the MiscPrimitivePlugin, other arguments). Sent by the override of String class>>#stringHash:initialHash: for exactly a ByteString or a ByteSymbol"
+
+	<primitive: 'primitiveStringHash' module: 'MiscPrimitivePlugin'>
 	^ nil
 ]
 

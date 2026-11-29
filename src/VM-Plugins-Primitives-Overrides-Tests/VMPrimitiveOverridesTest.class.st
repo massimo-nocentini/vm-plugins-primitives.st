@@ -452,7 +452,7 @@ VMPrimitiveOverridesTest >> testOverridesArePresent [
 	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
 	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
 	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: )
-	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) #( Integer gcd: ) ) do: [ :each |
+	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) #( Integer gcd: ) #( 'String class' stringHash:initialHash: ) ) do: [ :each |
 		| class |
 		class := Smalltalk globals at: each first asString substrings first asSymbol.
 		(each first asString endsWith: ' class') ifTrue: [ class := class class ].
@@ -475,6 +475,7 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasGcd isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasSHA256 isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasLookup isKindOf: Boolean).
+	self assert: (VMPrimitiveOverrides hasStringHash isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF or: [ VMPrimitiveOverrides usesSHA256 ] ] ])
 ]
 
