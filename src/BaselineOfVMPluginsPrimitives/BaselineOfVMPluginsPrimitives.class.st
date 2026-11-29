@@ -74,6 +74,12 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'VM-Plugins-Primitives-Overrides-Pharo14'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
 			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo14' ) ].
+	"SystemNavigation>>#allReferencesTo: sends specialSelectorIndexOrNil: once per query in Pharo 12 to 14, once per behavior in Pharo 15 and later"
+	spec for: #( #'pharo15.x' #'pharo16.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-Pharo15'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo15' ) ].
 	"The arithmetic of dates: Date>>#addMonths: is one code in Pharo 12, another in 13 and later; the subtractions of Timespan and DateAndTime and Date>>#addDays: one in Pharo 12 and 13, another in 14 and later"
 	spec for: #'pharo12.x' do: [
 		spec
