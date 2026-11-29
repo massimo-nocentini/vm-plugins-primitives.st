@@ -6,9 +6,9 @@ Package >> name: aSymbol [
 	If you wish to rename a package, use #renameTo: instead"
 	
 	
-	"Override of Pharo's method (Kernel-CodeModel, Pharo 14 and later): when I am registered under my name in the dictionary of packages that the index of the names of PackageOrganizer>>#packageMatchingExtensionName: is about, that index is dropped first (VMPrimitivePackageOverrides class>>#packageRenamed:); nothing is sent when the switch VMPrimitivePackageOverridesActive is nil. Pharo's code below, unchanged"
+	"Override of Pharo's method (Kernel-CodeModel, Pharo 14 and later): when I am registered under my name in the dictionary of packages that the index of the names of PackageOrganizer>>#packageMatchingExtensionName: is about, that index is dropped first (VMPrimitivePackageOverrides class>>#packageRenamed:); nothing is sent when I have no name yet (a new package, which no dictionary holds under its name), nor when the switch VMPrimitivePackageOverridesActive is nil. Pharo's code below, unchanged"
 
-	VMPrimitivePackageOverridesActive ifNotNil: [ VMPrimitivePackageOverrides packageRenamed: self ].
+	VMPrimitivePackageOverridesActive ifNotNil: [ name ifNotNil: [ VMPrimitivePackageOverrides packageRenamed: self ] ].
 	aSymbol isEmptyOrNil ifTrue: [ self error: 'Cannot have empty or nil package name.' ].
 	name := (self sanitizeName: aSymbol) asSymbol
 ]

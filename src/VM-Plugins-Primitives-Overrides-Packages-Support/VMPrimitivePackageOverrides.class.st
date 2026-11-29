@@ -216,7 +216,7 @@ VMPrimitivePackageOverrides class >> packageMatchingExtensionName: aString in: p
 
 { #category : 'hooks' }
 VMPrimitivePackageOverrides class >> packageRenamed: aPackage [
-	"Sent by Package>>#name: before it changes the name of aPackage: the index is dropped when aPackage is registered under its name in the dictionary the index is about (Package>>#renameTo: unregisters it first, and registers it again after), and when the index could not be built (the new name may make the keys the names of their packages again)"
+	"Sent by Package>>#name: before it changes the name of aPackage, when aPackage has one (a new package is in no dictionary under its name): the index is dropped when aPackage is registered under its name in the dictionary the index is about (Package>>#renameTo: unregisters it first, and registers it again after), and when the index could not be built (the new name may make the keys the names of their packages again)"
 
 	Index == false ifTrue: [ ^ self flush ].
 	Packages ifNotNil: [ :weak |
