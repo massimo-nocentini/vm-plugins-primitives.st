@@ -329,7 +329,10 @@ VMPrimitiveOverrides class >> lookupClasses [
 VMPrimitiveOverrides class >> methodChanged: aMethodAnnouncement [
 	"A method was added, changed or removed (SystemAnnouncer): if its selector is one of the checks, the behaviors of lookupFallbacks are forgotten (their class sides may have changed), and if its class is one of lookupClasses, the checks are verified again; a change of OrderedCollection>>#select:thenCollect: is verified too (implementorsLoop). A change of one of the methods of PackageOrganizer or Package that drop the index of the names of packages drops it (packageIndexHookSelectors)"
 
-	((self packageIndexHookSelectors includes: aMethodAnnouncement selector) and: [ aMethodAnnouncement methodClass == PackageOrganizer or: [ aMethodAnnouncement methodClass == Package ] ]) ifTrue: [ self flushPackageIndex ].
+	"the index of the names of packages: packageIndexHookSelectors and flushPackageIndex written out, so that this method sends no method that a newer version of this package adds after it while it loads"
+	((#( #basicRegisterPackage: #basicUnregisterPackage: #name: ) includes: aMethodAnnouncement selector) and: [ aMethodAnnouncement methodClass == PackageOrganizer or: [ aMethodAnnouncement methodClass == Package ] ]) ifTrue: [
+		PackageIndexPackages := nil.
+		PackageIndex := nil ].
 	(aMethodAnnouncement selector == #select:thenCollect: and: [ aMethodAnnouncement methodClass == OrderedCollection ]) ifTrue: [
 		^ self verifyLookup ].
 	(self lookupSelectors includes: aMethodAnnouncement selector) ifFalse: [ ^ self ].
