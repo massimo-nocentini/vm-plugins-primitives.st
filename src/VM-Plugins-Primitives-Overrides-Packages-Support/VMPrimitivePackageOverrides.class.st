@@ -331,12 +331,17 @@ VMPrimitivePackageOverrides class >> packageMatchingExtensionName: aString in: p
 	"What PackageOrganizer>>#packageMatchingExtensionName: answers for aString when anOrganizer, a PackageOrganizer that is not of a subclass, has packages as its dictionary of packages: the package under aString asSymbol, which Pharo's code looks up first; else what the index answers (indexedPackageMatchingExtensionName:in:); else what Pharo's code answers from there on (pharoPackageMatchingExtensionName:in:), so that the key is not looked up twice. Or myself, so that Pharo's code answers, when aString is not a ByteString or a ByteSymbol.
 	A ByteString is not made a Symbol: Symbol class>>#findInterned: answers the Symbol of its characters that String>>#asSymbol would answer, when there is one, without the critical section of Symbol class>>#intern: in Pharo 15 (in the WebAssembly VM, asSymbol of a String took longer than the rest of a lookup), and without making a new Symbol, which would be the key of no package"
 
-	| symbol answer |
+	| symbol weak index answer |
 	(aString class == ByteString or: [ aString class == ByteSymbol ]) ifFalse: [ ^ self ].
 	symbol := aString class == ByteSymbol
 		          ifTrue: [ aString ]
 		          ifFalse: [ Symbol findInterned: aString ].
 	symbol ifNotNil: [ (packages at: symbol ifAbsent: [ nil ]) ifNotNil: [ :package | ^ package ] ].
+	"another dictionary than the one of a built index that is kept (takesIndex:from: would answer false): Pharo's code, without more messages"
+	weak := Packages.
+	index := Index.
+	(weak notNil and: [ index notNil and: [ index ~~ false and: [ (weak at: 1) ~~ packages and: [ (weak at: 1) notNil ] ] ] ]) ifTrue: [
+		^ self pharoPackageMatchingExtensionName: aString in: anOrganizer ].
 	answer := self indexedPackageMatchingExtensionName: aString in: packages.
 	answer == self ifFalse: [ ^ answer ].
 	^ self pharoPackageMatchingExtensionName: aString in: anOrganizer
