@@ -2,7 +2,7 @@ Extension { #name : 'WideSymbol' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Strings' }
 WideSymbol class >> stringHash: aString initialHash: speciesHash [
-	"Pharo's code of String class>>#stringHash:initialHash: (Collections-Strings), unchanged. String>>#hash of a WideSymbol sends stringHash:initialHash: to its class; without this method it would reach the override of String class>>#stringHash:initialHash: (VM-Plugins-Primitives-Overrides-Strings) and pay its tests of the size and of the class (up to 4% on Dictionaries with keys of short WideStrings, 20% on the hash of a WideString of 1 character on Cog), for nothing: the primitive hashes only bytes. Removing this method leaves the same answers"
+	"Pharo's code of String class>>#stringHash:initialHash: (Collections-Strings), unchanged. String>>#hash of a WideSymbol sends stringHash:initialHash: to its class; without this method it would reach the override of String class>>#stringHash:initialHash: (VM-Plugins-Primitives-Overrides-Strings) and pay its test of the size and of the class for nothing, since only bytes take its fast path. Removing this method leaves the same answers"
 
 	| stringSize hash low |
 	stringSize := aString size.
