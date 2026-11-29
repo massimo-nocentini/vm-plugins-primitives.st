@@ -1,5 +1,5 @@
 "
-I check the overrides of `SmalltalkImage>>#specialSelectorIndexOrNil:` and, in Pharo 15 and later, `SystemNavigation>>#allReferencesTo:`: they answer what Pharo's code answers, which they run with `VMPrimitiveOverrides hidden: true`. The index of every special selector, of every slot of the Array of the special selectors (their argument counts among them), of selectors of the image, of random symbols and of objects that are no selectors (Strings equal to special selectors, numbers, nil, classes); the methods that refer to them, in the same order, in a few classes (`thoroughWhichMethodsReferTo:`) and in the whole image (`allSendersOf:`, `allReferencesTo:`, `allCallsOn:`, `allReferencesTo:do:`), for special selectors, inlined selectors, selectors in literal Arrays, in pragmas and as pragma arguments, in blocks and clean blocks (my methods of the category `fixtures`), bindings of classes, globals and class variables, numbers and Strings; in Pharo 15, a selector that the package of my class scopes (`Package>>#visibleSelectorForSymbol:` answers a `ScopedSelector` for it there, so that Pharo's code looks for that object in the methods of my class). No plugin is needed: the overrides use primitive 132 (`instVarsInclude:`), which every VM has. Loading them leaves `VMPrimitiveOverrides lookupChecks` set on a VM whose UtilsPlugin has the lookups (`testLookupChecksKept`).
+I check the overrides of `SmalltalkImage>>#specialSelectorIndexOrNil:` and, in Pharo 15 and later, `SystemNavigation>>#allReferencesTo:`: they answer what Pharo's code answers, which they run with `VMPrimitiveOverrides hidden: true`. The index of every special selector, of every slot of the Array of the special selectors (their argument counts among them), of selectors of the image, of random symbols and of objects that are no selectors (Strings equal to special selectors, numbers, nil, classes); the methods that refer to them, in the same order, in a few classes (`thoroughWhichMethodsReferTo:`) and in the whole image (`allSendersOf:`, `allReferencesTo:`, `allCallsOn:`, `allReferencesTo:do:`), for special selectors, inlined selectors, selectors in literal Arrays, in pragmas and as pragma arguments, in blocks and clean blocks (my methods of the category `fixtures`), bindings of classes, globals and class variables, numbers and Strings; in Pharo 15, a selector that the package of my class scopes (`Package>>#visibleSelectorForSymbol:` answers a `ScopedSelector` for it there, so that Pharo's code looks for that object in the methods of my class). No plugin is needed: the overrides use primitive 132 (`instVarsInclude:`), which every VM has. In Pharo 15, a literal that is no Object (a ProtoObject, which understands neither isKindOf: nor ==): as many MessageNotUnderstood as Pharo's code, and the same answer (`testReferencesToAProtoObject`). The overrides are loaded, the one of Pharo 15 from its own package, which an update without Metacello's get misses (`testOverridesArePresent`). Loading them leaves `VMPrimitiveOverrides lookupChecks` set on a VM whose UtilsPlugin has the lookups (`testLookupChecksKept`).
 "
 Class {
 	#name : 'VMPrimitiveOverridesSpecialSelectorTest',
@@ -190,6 +190,40 @@ VMPrimitiveOverridesSpecialSelectorTest >> testLookupChecksKept [
 	VMPrimitiveOverrides hidden ifTrue: [ ^ self skip: 'hidden' ].
 	self assert: VMPrimitiveOverrides lookupChecks notNil.
 	self assert: VMPrimitiveOverrides implementorsChecks notNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSpecialSelectorTest >> testOverridesArePresent [
+	"The overrides are loaded: specialSelectorIndexOrNil: from VM-Plugins-Primitives-Overrides and, in Pharo 15 and 16 (the versions for which the baseline loads it), allReferencesTo: from VM-Plugins-Primitives-Overrides-Pharo15, which an update without Metacello's get does not load; in Pharo 12 to 14, allReferencesTo: is Pharo's"
+
+	| major |
+	self assert: (SmalltalkImage >> #specialSelectorIndexOrNil:) package name equals: 'VM-Plugins-Primitives-Overrides'.
+	major := SystemVersion current major.
+	(major between: 15 and: 16) ifTrue: [
+		self assert: (SystemNavigation >> #allReferencesTo:) package name equals: 'VM-Plugins-Primitives-Overrides-Pharo15' ].
+	major < 15 ifTrue: [
+		self deny: ((SystemNavigation >> #allReferencesTo:) package name beginsWith: 'VM-Plugins-Primitives') ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSpecialSelectorTest >> testReferencesToAProtoObject [
+	"A literal that understands neither isKindOf: nor ==: Pharo 15's code sends it isKindOf: once per behavior, and so does the override, which takes its fast path only for literals whose class inherits from Object; the same errors, as many, and the same answer"
+
+	| literal count answers |
+	self timeLimit: 600 seconds.
+	literal := ProtoObject new.
+	answers := { false. true } collect: [ :hidden |
+		count := 0.
+		{
+			(self answerOf: [
+				[ hidden
+					ifTrue: [ self pharo: [ SystemNavigation default allReferencesTo: literal ] ]
+					ifFalse: [ SystemNavigation default allReferencesTo: literal ] ]
+					on: MessageNotUnderstood
+					do: [ :error | count := count + 1. error resume: false ] ]).
+			count } ].
+	self assert: (self same: answers first first as: answers second first).
+	self assert: answers first second equals: answers second second
 ]
 
 { #category : 'tests' }
