@@ -1,5 +1,5 @@
 "
-I check the override of `PackageOrganizer>>#packageMatchingExtensionName:`, which looks names up in an index of the names of the packages (`VMPrimitivePackageOverrides class>>#packageMatchingExtensionName:in:`), and the overrides that keep the index up to date or drop it (`PackageOrganizer>>#basicRegisterPackage:`, `#basicUnregisterPackage:`, `Package>>#name:`). Every answer must be the very package, or nil, or the class of the error, that Pharo's code answers with `VMPrimitiveOverrides hidden: true`, each name asked twice, so that the second answer comes from the index when the first one built it: for the categories of the classes of the image and its extension protocols (with and without their `*`), for names made from the names of the packages (other cases, a `-` and parts after it, a `*` or a `-` before, a character more or less) and for random names; in organizers of my own (`PackageOrganizer new`, whose environment is a `VMPrimitiveOverridesEnvironment`) whose packages have names with common prefixes, names that differ only in their case, an empty name, names with characters of Latin-1; and after each change of their packages: added, removed, renamed, registered and unregistered, a registered package given another name by `Package>>#name:`, a package replaced under its name, and changes of the dictionary of packages that bypass these methods, or made while those methods are not the overrides (compiled without announcements). I also check that the index is kept up to date across changes instead of being built again, that it keeps no organizer alive, that the switch `VMPrimitivePackageOverridesActive` follows `VMPrimitiveOverrides hidden:` and becomes nil when `VMPrimitivePackageOverrides` is removed, and that these packages need nothing of the other packages of the repository but `VMPrimitiveOverrides class>>#hidden`, so that loading an older version of those leaves them working. No plugin is needed.
+I check the override of `PackageOrganizer>>#packageMatchingExtensionName:`, which looks names up in an index of the names of the packages (`VMPrimitivePackageOverrides class>>#packageMatchingExtensionName:in:`), and the overrides that keep the index up to date or drop it (`PackageOrganizer>>#basicRegisterPackage:`, `#basicUnregisterPackage:`, `Package>>#name:`). Every answer must be the very package, or nil, or the class of the error, that Pharo's code answers with `VMPrimitiveOverrides hidden: true`, each name asked twice, so that the second answer comes from the index when the first one built it: for the categories of the classes of the image and its extension protocols (with and without their `*`), for names made from the names of the packages (other cases, a `-` and parts after it, a `*` or a `-` before, a character more or less) and for random names; in organizers of my own (`PackageOrganizer new`, whose environment is a `VMPrimitiveOverridesEnvironment`) whose packages have names with common prefixes, names that differ only in their case, an empty name, names with characters of Latin-1; and after each change of their packages: added, removed, renamed, registered and unregistered, a registered package given another name by `Package>>#name:`, a package replaced under its name, and changes of the dictionary of packages that bypass these methods, or made while those methods are not the overrides (compiled without announcements). I also check that the index is kept up to date across changes instead of being built again, that the index of an organizer is kept while other organizers are looked up (and taken by them when it is not built, could not be built or its organizer was collected), that a package registered, unregistered or renamed by another process while the index is built, or an index built again by another process while a method updates it (the simulator runs one of them, and the other at a chosen step), leaves no index that misses a name or holds a wrong one, that it keeps no organizer alive, that the switch `VMPrimitivePackageOverridesActive` follows `VMPrimitiveOverrides hidden:` and becomes nil when `VMPrimitivePackageOverrides` is removed, and that these packages need nothing of the other packages of the repository but `VMPrimitiveOverrides class>>#hidden`, so that loading an older version of those leaves them working. No plugin is needed.
 "
 Class {
 	#name : 'VMPrimitiveOverridesPackageTest',
@@ -636,4 +636,23 @@ VMPrimitiveOverridesPackageTest >> testIndexOfAnotherOrganizer [
 	self assert: (VMPrimitivePackageOverrides classPool at: #Index) == false.
 	self assertSameAnswersFor: otherNames in: other.
 	self assert: (self indexOf: other) notNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testOrganizersOfTheSameSize [
+	"Two organizers with as many packages, looked up in turn before the index of the first one is built: the second one takes the index, which is about its dictionary only, and the answers are Pharo's in both"
+
+	| other names otherNames |
+	other := self organizerWith: (self prefixNames collect: [ :each | 'Other' , each ]).
+	self assert: (other instVarNamed: #packages) size equals: (organizer instVarNamed: #packages) size.
+	names := self namesFrom: self prefixNames random: (Random seed: 8).
+	otherNames := self namesFrom: (self prefixNames collect: [ :each | 'Other' , each ]) random: (Random seed: 9).
+	self assert: (organizer packageMatchingExtensionName: 'nothing-here') isNil.
+	self assert: (other packageMatchingExtensionName: 'nothing-there') isNil.
+	self assert: (self indexOf: organizer) isNil.
+	3 timesRepeat: [
+		self assertSameAnswersFor: names in: organizer.
+		self assertSameAnswersFor: otherNames in: other.
+		self assertIndexComplete: organizer.
+		self assertIndexComplete: other ]
 ]
