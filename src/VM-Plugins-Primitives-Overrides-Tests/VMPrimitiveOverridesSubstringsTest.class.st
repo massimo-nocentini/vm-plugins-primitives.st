@@ -1,5 +1,5 @@
 "
-I check the override of `String>>#substrings:` (also behind `#substrings`): for every receiver and separators of mine the answer is what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`: the same class of the answer (an Array), the same pieces, each of the same class and new (not the receiver itself), or the same class of error. My receivers: ByteStrings and ByteSymbols, random ones of 0 to 40 characters drawn from separators, letters, NUL, DEL and characters from 128 to 255, and those that Pharo's code answers: WideStrings, WideSymbols and instances of a subclass of ByteString (`VMPrimitiveOverridesByteString`, whose pieces are of its class). My separators: ByteStrings (empty, repeated characters, NUL, characters above 127), ByteSymbols, CharacterSets (`CSSeparators`, made from strings, empty, all 256), and those that only Pharo's code answers: WideStrings, WideCharacterSets, a subclass of CharacterSet (`VMPrimitiveOverridesCharacterSet`, whose `includes:` is not its map), Arrays and Sets of Characters, Intervals, ByteArrays (whose `includes:` of a Character is false), a single Character (`includes:` not understood), nil. The comparisons run with each smallest size of a receiver split by a CharacterSet (`VMPrimitiveOverrides strtokSetSize`, 3 on Cog and 1 on the interpreter: both on every VM). `testCharacterSetChanged` checks that a CharacterSet changed between two calls is read again, `testCharacterSetChangedByAnotherProcess` that one changed by a process of a higher priority while the override reads it neither raises an error nor leaves bytes that differ from the map kept beside them, `testKeptMaps` that 4 maps are kept, found by the identity of the set or by an equal map, the bytes read from the copy, and that a map seen for the first time lets Pharo's code answer, `testCharacterSetsSpeed` that two sets in turn and a new set per call are not slower than Pharo's code, `testEmptyReceivers` that an empty receiver answers a new empty Array. Without the UtilsPlugin the override runs Pharo's code (`VMPrimitiveOverrides usesStrtok` is false), and the test of the fast path skips.
+I check the override of `String>>#substrings:` (also behind `#substrings`): for every receiver and separators of mine the answer is what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`: the same class of the answer (an Array), the same pieces, each of the same class and new (not the receiver itself), or the same class of error. My receivers: ByteStrings and ByteSymbols, random ones of 0 to 40 characters drawn from separators, letters, NUL, DEL and characters from 128 to 255, and those that Pharo's code answers: WideStrings, WideSymbols and instances of a subclass of ByteString (`VMPrimitiveOverridesByteString`, whose pieces are of its class). My separators: ByteStrings (empty, repeated characters, NUL, characters above 127), ByteSymbols, CharacterSets (`CSSeparators`, made from strings, empty, all 256), and those that only Pharo's code answers: WideStrings, WideCharacterSets, a subclass of CharacterSet (`VMPrimitiveOverridesCharacterSet`, whose `includes:` is not its map), Arrays and Sets of Characters, Intervals, ByteArrays (whose `includes:` of a Character is false), a single Character (`includes:` not understood), nil. The comparisons run with each smallest size of a receiver split by a CharacterSet (`VMPrimitiveOverrides strtokSetSize`, 3 on Cog and 1 on the interpreter: both on every VM). `testCharacterSetChanged` checks that a CharacterSet changed between two calls is read again, `testCharacterSetChangedByAnotherProcess` that one changed by a process of a higher priority while the override reads it neither raises an error nor leaves bytes that differ from the map kept beside them, `testKeptMaps` that 8 maps are kept, found by the identity of the set or by an equal map, the bytes read from the copy, and that a map seen for the first time lets Pharo's code answer, `testCharacterSetsSpeed` that two sets in turn and a new set per call are not slower than Pharo's code, `testEmptyReceivers` that an empty receiver answers a new empty Array. Without the UtilsPlugin the override runs Pharo's code (`VMPrimitiveOverrides usesStrtok` is false), and the test of the fast path skips.
 "
 Class {
 	#name : 'VMPrimitiveOverridesSubstringsTest',
@@ -13,11 +13,12 @@ Class {
 
 { #category : 'helpers' }
 VMPrimitiveOverridesSubstringsTest >> assertSubstringsOf: strings by: separators [
-	"each of strings substrings: separators answers what Pharo's code answers, with each of #setSizes"
+	"each of strings substrings: separators answers what Pharo's code answers, with each of #setSizes; the count of misses cleared, so that a CharacterSet is kept after its first call, even after the many sets of other calls"
 
 	| outcomes pharo |
 	outcomes := self setSizes collect: [ :size |
 		            size ifNotNil: [ VMPrimitiveOverrides classPool at: #StrtokSetSize put: size ].
+		            self clearMisses.
 		            strings collect: [ :each | self outcomeOf: each by: separators ] ].
 	pharo := self pharo: [ strings collect: [ :each | self outcomeOf: each by: separators ] ].
 	outcomes do: [ :each |
@@ -65,6 +66,13 @@ VMPrimitiveOverridesSubstringsTest >> assertKeptMapsAgree [
 	self keptMaps do: [ :entry |
 		(entry at: 3) ifNotNil: [ :bytes |
 			self assert: bytes equals: ((0 to: 255) select: [ :each | ((entry at: 2) at: each + 1) ~= 0 ]) asByteArray ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesSubstringsTest >> clearMisses [
+	"Clear the count of the calls of bytesOfCharacterSet: that found no map: above 8, it keeps a new map only every 16th call"
+
+	VMPrimitiveOverrides classPool at: #SeparatorMisses ifPresent: [ :misses | VMPrimitiveOverrides classPool at: #SeparatorMisses put: 0 ]
 ]
 
 { #category : 'helpers' }
@@ -168,6 +176,7 @@ VMPrimitiveOverridesSubstringsTest >> setUp [
 
 	super setUp.
 	random := Random seed: 271828.
+	self clearMisses.
 	VMPrimitiveOverrides hidden: false
 ]
 
@@ -246,13 +255,13 @@ VMPrimitiveOverridesSubstringsTest >> testEmptyReceivers [
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testKeptMaps [
-	"bytesOfCharacterSet: answers nil for a map seen for the first time (Pharo's code answers), then the bytes of the copy kept with it: for the same set, and for another set with an equal map; it keeps 4 maps, and two sets in turn keep their bytes; the bytes are read from the kept copy, not from the set"
+	"bytesOfCharacterSet: answers nil for a map seen for the first time (Pharo's code answers), then the bytes of the copy kept with it: for the same set, and for another set with an equal map; it keeps 8 maps, and two sets in turn keep their bytes; the bytes are read from the kept copy, not from the set"
 
-	| a b fresh first sets copy expected |
+	| a b fresh first sets copy expected kept misses other |
 	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
 	a := CharacterSet newFrom: ',;'.
 	b := CharacterSet newFrom: ' ='.
-	(VMPrimitiveOverrides classPool at: #SeparatorMaps) ifNotNil: [ :maps | maps atAllPut: nil ].
+	VMPrimitiveOverrides classPool at: #SeparatorMaps put: nil.
 	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) isNil.
 	first := VMPrimitiveOverrides bytesOfCharacterSet: a.
 	self assert: first equals: #[ 44 59 ].
@@ -271,16 +280,46 @@ VMPrimitiveOverridesSubstringsTest >> testKeptMaps [
 	self assert: (self keptMaps select: [ :entry | entry first == a or: [ entry first == b ] ]) size equals: 2.
 	self deny: (self keptMaps anySatisfy: [ :entry | entry first == fresh ]).
 	"more sets than slots: the answers stay those of Pharo's code"
-	sets := (1 to: 6) collect: [ :each | CharacterSet with: (Character value: each + 96) ].
-	expected := sets collect: [ :each | self pharo: [ 'abcdefg' substrings: each ] ].
+	sets := (1 to: 10) collect: [ :each | CharacterSet with: (Character value: each + 96) ].
+	expected := sets collect: [ :each | self pharo: [ 'abcdefghij' substrings: each ] ].
 	3 timesRepeat: [
-		sets with: expected do: [ :each :pieces | self assert: ('abcdefg' substrings: each) equals: pieces ] ].
-	self assert: self keptMaps size equals: 4.
+		sets with: expected do: [ :each :pieces | self assert: ('abcdefghij' substrings: each) equals: pieces ] ].
+	self assert: self keptMaps size equals: 8.
 	self assertKeptMapsAgree.
+	"a call whose set is not kept and whose map is found nowhere counts a miss, a map found in another set's entry clears the count, the set's own entry leaves it; above 8 misses (more maps in turn than slots), only every 16th such call looks for an equal map and keeps its own, the others answer nil"
+	misses := [ VMPrimitiveOverrides classPool at: #SeparatorMisses ].
+	kept := CharacterSet newFrom: '#'.
+	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 0.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: kept) isNil.
+	self assert: misses value equals: 1.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: kept) equals: #[ 35 ].
+	self assert: misses value equals: 1.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: (CharacterSet newFrom: '#')) equals: #[ 35 ].
+	self assert: misses value equals: 0.
+	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 9.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: kept) equals: #[ 35 ].
+	self assert: misses value equals: 9.
+	fresh := CharacterSet newFrom: '#'.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: fresh) isNil.
+	self assert: misses value equals: 10.
+	self assert: ('a#b' substrings: fresh) equals: #( 'a' 'b' ).
+	self assert: misses value equals: 11.
+	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 15.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: fresh) equals: #[ 35 ].
+	self assert: misses value equals: 0.
+	other := CharacterSet newFrom: '%'.
+	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 9.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: other) isNil.
+	self deny: (self keptMaps anySatisfy: [ :entry | entry first == other ]).
+	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 15.
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: other) isNil.
+	self assert: (self keptMaps anySatisfy: [ :entry | entry first == other ]).
+	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: other) equals: #[ 37 ].
 	"the bytes come from the copy beside them"
 	copy := (CharacterSet newFrom: '.') byteArrayMap copy.
 	self assert: (VMPrimitiveOverrides bytesOf: { a. copy. nil } in: (Array new: 4) at: 1) equals: #[ 46 ].
 	"a changed set is read again, in its slot"
+	self clearMisses.
 	a add: $..
 	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) isNil.
 	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) equals: #[ 44 46 59 ].
@@ -323,13 +362,15 @@ VMPrimitiveOverridesSubstringsTest >> testCharacterSetChangedByAnotherProcess [
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testCharacterSetsSpeed [
-	"Two sets in turn, and a new set per call (as CharacterSet class>>#separators answers), on lines of 20 to 30 characters: the override is not slower than Pharo's code (the fastest of 7 rounds of 2000 calls each way). With one kept set it was 4 to 8 times slower: each other set was read again, 5 us on Cog"
+	"Two sets in turn, six sets in turn, and a new set per call (as CharacterSet class>>#separators answers), on lines of 20 to 30 characters: the override is not slower than Pharo's code (the fastest of 7 rounds of 2000 calls each way); twelve sets in turn, more than the kept maps, take at most 1.2 times Pharo's time (without the count of misses, 1.4 to 1.9 times). With one kept set it was 4 to 8 times slower: each other set was read again, 5 us on Cog; with 4 kept sets, six in turn took 1.3 to 1.5 times Pharo's time: each call copied a map and left the split to Pharo's code"
 
-	| lines a b fresh time |
+	| lines a b six twelve fresh time |
 	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
 	lines := (1 to: 2000) collect: [ :each | 'the ' , each printString , ' quick,brown fox' ].
 	a := CharacterSet newFrom: ' ,'.
 	b := CharacterSet newFrom: ' ;'.
+	six := (1 to: 6) collect: [ :each | CharacterSet newFrom: (String with: $  with: (', ;:./' at: each)) ].
+	twelve := (1 to: 12) collect: [ :each | CharacterSet newFrom: (String with: $  with: (', ;:./-+*=_|' at: each)) ].
 	fresh := (1 to: 2000) collect: [ :each | CharacterSet separators ].
 	time := [ :block |
 	        | best |
@@ -342,12 +383,19 @@ VMPrimitiveOverridesSubstringsTest >> testCharacterSetsSpeed [
 	        best ].
 	{
 		[ lines doWithIndex: [ :line :index | line substrings: (index odd ifTrue: [ a ] ifFalse: [ b ]) ] ].
+		[ lines doWithIndex: [ :line :index | line substrings: (six at: index \\ 6 + 1) ] ].
 		[ lines with: fresh do: [ :line :set | line substrings: set ] ] } do: [ :block |
 		| override pharo |
 		block value.
 		override := time value: block.
 		pharo := self pharo: [ time value: block ].
-		self assert: override <= pharo description: [ 'override ' , override printString , ' us, Pharo ' , pharo printString , ' us' ] ]
+		self assert: override <= pharo description: [ 'override ' , override printString , ' us, Pharo ' , pharo printString , ' us' ] ].
+	[ lines doWithIndex: [ :line :index | line substrings: (twelve at: index \\ 12 + 1) ] ] in: [ :block |
+		| override pharo |
+		block value.
+		override := time value: block.
+		pharo := self pharo: [ time value: block ].
+		self assert: override <= (pharo * 1.2) description: [ 'twelve sets: override ' , override printString , ' us, Pharo ' , pharo printString , ' us' ] ]
 ]
 
 { #category : 'tests' }

@@ -15,7 +15,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
 - `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
-- `String>>#substrings:` (also behind `substrings`) lets `primitive_strtok_r` of the `UtilsPlugin` (every version) copy the pieces of a ByteString or a ByteSymbol between separators that are exactly a ByteString, a ByteSymbol or a CharacterSet (from `strtokSetSize` characters on: 3 on Cog, 1 on the interpreter), whose characters `bytesOfCharacterSet:` reads from a copy of its map, kept for 4 maps, found by the set or by an equal map, a map seen for the first time left to Pharo's code once; an empty receiver answers a new empty Array; other receivers and separators reach Pharo's code after a few comparisons of classes; `usesStrtok` and `strtokSetSize`, class variables set at load, by `hidden:` and at each start of the image, turn the primitive off on a VM without the plugin;
+- `String>>#substrings:` (also behind `substrings`) lets `primitive_strtok_r` of the `UtilsPlugin` (every version) copy the pieces of a ByteString or a ByteSymbol between separators that are exactly a ByteString, a ByteSymbol or a CharacterSet (from `strtokSetSize` characters on: 3 on Cog, 1 on the interpreter), whose characters `bytesOfCharacterSet:` reads from a copy of its map, kept for 8 maps, found by the set or by an equal map, a map seen for the first time left to Pharo's code once; an empty receiver answers a new empty Array; other receivers and separators reach Pharo's code after a few comparisons of classes; `usesStrtok` and `strtokSetSize`, class variables set at load, by `hidden:` and at each start of the image, turn the primitive off on a VM without the plugin;
 - the arithmetic of dates (`Timespan>>#-`, `Date>>#addDays:`, `#addMonths:`, `DateAndTime>>#+`, `#dayMonthYearDo:` and, in Pharo 12 and 13, `DateAndTime>>#-`) is overridden by the packages `VM-Plugins-Primitives-Overrides-Dates` and those of its versions, with `VMPrimitiveDateOverrides`, which need no plugin and none of my methods but `hidden`, so that loading an older version of these packages leaves them as they are.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
@@ -47,6 +47,7 @@ Class {
 		'Plugins',
 		'PluginsSession',
 		'SeparatorMaps',
+		'SeparatorMisses',
 		'SeparatorNext',
 		'StrtokSetSize',
 		'UsesStrtok'
@@ -153,19 +154,31 @@ VMPrimitiveOverrides class >> nextChunkFrom: aStream [
 { #category : 'splitting' }
 VMPrimitiveOverrides class >> bytesOfCharacterSet: aCharacterSet [
 	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsByCharacterSet: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256, or when its map is not among those kept, so that Pharo's code answers this time.
-	SeparatorMaps keeps 4 maps, each in an entry { a set. a copy of its map. nil or the bytes of that copy }; the entry is found by the identity of the set and an equal map, else by an equal map alone (a new set with the same characters, as CharacterSet class>>#separators answers, finds the entry of an earlier one). A map not kept is copied into the slot of its set, or into the next slot in turn (SeparatorNext), without its bytes: they are read from the copy when the map is found again (#bytesOf:in:at:). So the bytes are those of the copy beside them, never read from the map, which another process may be changing"
+	SeparatorMaps keeps 8 maps, each in an entry { a set. a copy of its map. nil or the bytes of that copy }; the entry is found by the identity of the set and an equal map, else by an equal map alone (a new set with the same characters, as CharacterSet class>>#separators answers, finds the entry of an earlier one). A map not kept is copied into the slot of its set, or into the next slot in turn (SeparatorNext, from the first slot on, so that the entries end at the first nil), without its bytes: they are read from the copy when the map is found again (#bytesOf:in:at:). So the bytes are those of the copy beside them, never read from the map, which another process may be changing.
+	SeparatorMisses counts the calls whose set was not kept and whose map was found nowhere, since the last one whose map was found in another set's entry. Above 8, more maps than slots are used in turn: then such a call looks for an equal map and keeps its own only every 16th time, else it answers nil at once (with 10 sets in turn, every call compared 8 maps, copied one and found none: 3.4 times Pharo's time for 4 characters)"
 
-	| map maps entry slot |
+	| map maps entry slot index misses |
 	map := aCharacterSet byteArrayMap.
 	(map class == ByteArray and: [ map size = 256 ]) ifFalse: [ ^ nil ].
-	(maps := SeparatorMaps) ifNil: [ SeparatorMaps := maps := Array new: 4 ].
-	1 to: 4 do: [ :index |
-		((entry := maps at: index) notNil and: [ (entry at: 1) == aCharacterSet ]) ifTrue: [
+	(maps := SeparatorMaps) ifNil: [
+		SeparatorNext := 0.
+		SeparatorMisses := 0.
+		SeparatorMaps := maps := Array new: 8 ].
+	"the set itself: the slots are filled in turn from the first, so the entries end at the first nil"
+	index := 0.
+	[ (index := index + 1) <= maps size and: [ (entry := maps at: index) notNil ] ] whileTrue: [
+		(entry at: 1) == aCharacterSet ifTrue: [
 			(entry at: 2) = map ifTrue: [ ^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ].
 			slot := index ] ].
-	1 to: 4 do: [ :index |
-		((entry := maps at: index) notNil and: [ (entry at: 2) = map ]) ifTrue: [ ^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ] ].
-	slot ifNil: [ SeparatorNext := slot := (SeparatorNext ifNil: [ 0 ]) \\ 4 + 1 ].
+	SeparatorMisses := misses := SeparatorMisses + 1.
+	(misses > maps size and: [ (misses bitAnd: 15) ~= 0 ]) ifTrue: [ ^ nil ].
+	"another set with an equal map"
+	index := 0.
+	[ (index := index + 1) <= maps size and: [ (entry := maps at: index) notNil ] ] whileTrue: [
+		(entry at: 2) = map ifTrue: [
+			SeparatorMisses := 0.
+			^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ] ].
+	slot ifNil: [ SeparatorNext := slot := (SeparatorNext ifNil: [ 0 ]) \\ maps size + 1 ].
 	maps at: slot put: {
 			aCharacterSet.
 			map copy.
