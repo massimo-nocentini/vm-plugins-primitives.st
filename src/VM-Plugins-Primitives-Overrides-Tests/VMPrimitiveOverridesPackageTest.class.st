@@ -131,6 +131,8 @@ VMPrimitiveOverridesPackageTest >> prefixNames [
 VMPrimitiveOverridesPackageTest >> setUp [
 
 	super setUp.
+	"the index of another organizer, built before, would be kept"
+	VMPrimitivePackageOverrides flush.
 	organizer := self organizerWith: self prefixNames
 ]
 
@@ -249,7 +251,7 @@ VMPrimitiveOverridesPackageTest >> testImageNames [
 
 { #category : 'tests' }
 VMPrimitiveOverridesPackageTest >> testIndexBuiltAtSecondLookup [
-	"Pharo's code answers the first lookup in an organizer of a name that is not the name of a package, and the second one builds the index; a lookup of the name of a package, or with VMPrimitiveOverrides hidden, does not count. The index is then kept up to date when packages are added and removed. A lookup in another organizer leaves it, and the second lookup after it builds it again"
+	"Pharo's code answers the first lookup in an organizer of a name that is not the name of a package, and the second one builds the index; a lookup of the name of a package, or with VMPrimitiveOverrides hidden, does not count. The index is then kept up to date when packages are added and removed. Lookups in another organizer leave it, and build none; once it is dropped, the second lookup in the other organizer builds its own"
 
 	| index other |
 	organizer addPackage: 'Quux'.
@@ -270,14 +272,21 @@ VMPrimitiveOverridesPackageTest >> testIndexBuiltAtSecondLookup [
 	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
 	self assert: (self indexOf: organizer) == index.
 	other := self organizerWith: #( 'Quux' ).
+	3 timesRepeat: [
+		self assert: (other packageMatchingExtensionName: 'quux-x') == (other packageNamed: 'Quux').
+		self assert: (other packageMatchingExtensionName: 'Quux') == (other packageNamed: 'Quux').
+		self assert: (self indexOf: organizer) == index.
+		self assert: (self indexOf: other) isNil.
+		self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
+		self assert: (self indexOf: organizer) == index ].
+	VMPrimitivePackageOverrides flush.
 	self assert: (other packageMatchingExtensionName: 'quux-x') == (other packageNamed: 'Quux').
-	self assert: (self indexOf: organizer) isNil.
 	self assert: (self indexOf: other) isNil.
+	self assert: (other packageMatchingExtensionName: 'quux-x') == (other packageNamed: 'Quux').
+	self deny: (self indexOf: other) isNil.
 	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
 	self assert: (self indexOf: organizer) isNil.
-	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
-	self deny: (self indexOf: organizer) isNil.
-	self deny: (self indexOf: organizer) == index
+	self deny: (self indexOf: other) isNil
 ]
 
 { #category : 'tests' }
@@ -439,7 +448,10 @@ VMPrimitiveOverridesPackageTest >> testNoOrganizerKept [
 	self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' 'Zork-' 'zork' ) in: (weak at: 1).
 	self assert: (self indexOf: (weak at: 1)) notNil.
 	Smalltalk garbageCollect.
-	self assert: (weak at: 1) isNil
+	self assert: (weak at: 1) isNil.
+	"the index of a collected organizer is not kept: another organizer gets its own"
+	self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' 'Zork-' 'zork' ) in: organizer.
+	self assert: (self indexOf: organizer) notNil
 ]
 
 { #category : 'tests' }
@@ -501,4 +513,127 @@ VMPrimitiveOverridesPackageTest >> testSwitch [
 	self overridesOfPackages do: [ :method |
 		self assert: (method literals identityIncludes: (Smalltalk globals associationAt: #VMPrimitivePackageOverridesActive)).
 		self deny: (method messages includes: #active) ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesPackageTest >> assertIndexComplete: anOrganizer [
+	"When the index of anOrganizer is built and its size is the size of the dictionary of packages (so that the next lookup uses it), it holds the names of all the packages, and only them"
+
+	| packages |
+	packages := anOrganizer instVarNamed: #packages.
+	(self indexOf: anOrganizer) ifNotNil: [ :index |
+		(VMPrimitivePackageOverrides classPool at: #Tally) = packages size ifTrue: [
+			| names |
+			names := IdentitySet new.
+			index do: [ :entry |
+				entry isSymbol
+					ifTrue: [ names add: entry ]
+					ifFalse: [ names addAll: entry ] ].
+			self assert: names equals: packages keys asIdentitySet ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesPackageTest >> simulate: aBlock andAt: count enteringOf: selector do: anotherBlock [
+	"Run aBlock in the simulator, and anotherBlock, at once, as a process of a higher priority would preempt it, when aBlock enters a method of selector for the count-th time; answer whether anotherBlock ran"
+
+	| entered fired |
+	entered := 0.
+	fired := false.
+	thisContext
+		runSimulated: aBlock
+		contextAtEachStep: [ :context |
+			(fired not and: [ context method selector == selector and: [ context pc = context method initialPC ] ]) ifTrue: [
+				entered := entered + 1.
+				entered = count ifTrue: [
+					fired := true.
+					anotherBlock value ] ] ].
+	^ fired
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testChangesDuringBuild [
+	"Another process registers, unregisters or renames a package, or looks up in another organizer, while the index is being built (here before each name of the dictionary is read, and after the last one): the index is dropped or holds the change, and the answers are Pharo's. Without the check of Changes after the build, a package registered there may be missing from the index for good"
+
+	| names changes size |
+	names := self namesFrom: self prefixNames , #( 'Zed' 'Renamed' ) random: (Random seed: 1130).
+	size := self prefixNames size + 1.
+	changes := {
+		           [ organizer basicRegisterPackage: (Package named: 'Zed' organizer: organizer) ].
+		           [ organizer addPackage: 'Zed' ].
+		           [ organizer basicUnregisterPackage: (organizer packageNamed: 'Foo-Bar') ].
+		           [ organizer renamePackage: 'Kernel' to: 'Renamed' ].
+		           [ (organizer packageNamed: 'Zork') name: 'Zed' ].
+		           [ (self organizerWith: #( 'Zed' )) packageMatchingExtensionName: 'zed-x' ] }.
+	self timeLimit: 120 seconds.
+	changes do: [ :change |
+		1 to: size + 1 do: [ :step |
+			organizer := self organizerWith: self prefixNames.
+			VMPrimitivePackageOverrides flush.
+			self assert: (organizer packageMatchingExtensionName: 'nothing-here') isNil.
+			self assert: (self
+					 simulate: [ organizer packageMatchingExtensionName: 'nothing-there' ]
+					 andAt: step
+					 enteringOf: #foldCase:table:
+					 do: change).
+			self assertSameAnswersFor: names in: organizer.
+			self assertIndexComplete: organizer ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testBuildDuringChanges [
+	"Another process drops the index and builds it again (two lookups) while PackageOrganizer>>#basicRegisterPackage: or #basicUnregisterPackage: is about to update it, or while the index is not built yet: the index is dropped or holds the change, and the answers are Pharo's. Without the check that the index is the one the method began with, the name may be added to the old index and be missing from the new one"
+
+	| names rebuild |
+	names := self namesFrom: self prefixNames , #( 'Zed' ) random: (Random seed: 1131).
+	rebuild := [
+	           VMPrimitivePackageOverrides flush.
+	           organizer packageMatchingExtensionName: 'nothing-here'.
+	           organizer packageMatchingExtensionName: 'nothing-there' ].
+	#( #( #basicRegisterPackage: #foldCase:table: ) #( #basicUnregisterPackage: #foldCase:table: ) #( #basicRegisterPackage: #includesKey: )
+	   #( #basicUnregisterPackage: #includesKey: ) ) do: [ :each |
+		| package |
+		organizer := self organizerWith: self prefixNames.
+		package := each first == #basicRegisterPackage:
+			           ifTrue: [ Package named: 'Zed' organizer: organizer ]
+			           ifFalse: [ organizer packageNamed: 'Foo-Bar' ].
+		VMPrimitivePackageOverrides flush.
+		organizer packageMatchingExtensionName: 'nothing-here'.
+		"the index is built, unless the change is to be made before it is"
+		each last == #foldCase:table: ifTrue: [
+			organizer packageMatchingExtensionName: 'nothing-there'.
+			self assert: (self indexOf: organizer) notNil ].
+		self assert: (self simulate: [ organizer perform: each first with: package ] andAt: 1 enteringOf: each last do: rebuild).
+		self assertSameAnswersFor: names in: organizer.
+		self assertIndexComplete: organizer ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testIndexOfAnotherOrganizer [
+	"Lookups in an organizer while the index of another one is built: Pharo's code answers them and the index is kept; they take the index when it is not built, could not be built (a key that is not the name of its package), or was dropped"
+
+	| other index otherNames names |
+	names := self namesFrom: #( 'Foo' 'Kernel-Tests' 'Zork' ) random: (Random seed: 3).
+	otherNames := self namesFrom: #( 'Qux' 'Qux-Quux' 'Foo' ) random: (Random seed: 4).
+	other := self organizerWith: #( 'Qux' 'Qux-Quux' 'Foo' ).
+	self assertSameAnswersFor: names in: organizer.
+	index := self indexOf: organizer.
+	self assert: index notNil.
+	"lookups in turn, two in organizer and one in other"
+	5 timesRepeat: [
+		self assertSameAnswersFor: (names first: 2) in: organizer.
+		self assertSameAnswersFor: otherNames in: other.
+		self assert: (self indexOf: organizer) == index.
+		self assert: (self indexOf: other) isNil ].
+	"an index that is not built is not kept"
+	VMPrimitivePackageOverrides flush.
+	organizer packageMatchingExtensionName: 'nothing-here'.
+	self assertSameAnswersFor: otherNames in: other.
+	self assert: (self indexOf: other) notNil.
+	"an index that could not be built is not kept"
+	VMPrimitivePackageOverrides flush.
+	(organizer instVarNamed: #packages) at: #NotItsName put: (organizer packageNamed: 'Foo').
+	self assertSameAnswersFor: names in: organizer.
+	self assert: (VMPrimitivePackageOverrides classPool at: #Index) == false.
+	self assertSameAnswersFor: otherNames in: other.
+	self assert: (self indexOf: other) notNil
 ]
