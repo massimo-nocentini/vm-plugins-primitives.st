@@ -452,7 +452,7 @@ VMPrimitiveOverridesTest >> testOverridesArePresent [
 	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
 	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
 	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: )
-	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) #( Integer gcd: ) ) do: [ :each |
+	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) #( Integer gcd: ) #( String substrings: ) ) do: [ :each |
 		| class |
 		class := Smalltalk globals at: each first asString substrings first asSymbol.
 		(each first asString endsWith: ' class') ifTrue: [ class := class class ].

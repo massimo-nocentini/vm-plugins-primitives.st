@@ -44,7 +44,8 @@ Class {
 		'LookupSelectors',
 		'LookupVerified',
 		'Plugins',
-		'PluginsSession'
+		'PluginsSession',
+		'SeparatorBytes'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Support'
@@ -143,6 +144,29 @@ VMPrimitiveOverrides class >> nextChunkFrom: aStream [
 	aStream class == SourceFile ifTrue: [ ^ aStream nextChunkFromBuffer ].
 	aStream class == ZnCharacterReadStream ifTrue: [ ^ aStream nextChunkFromBuffer ].
 	^ nil
+]
+
+{ #category : 'splitting' }
+VMPrimitiveOverrides class >> bytesOfCharacterSet: aCharacterSet [
+	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsBySeparatorBytes: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256. The answer for the last set is kept with a copy of its map (SeparatorBytes, { the set. the copy. the bytes }), and given again while the set is the same object with the same map: a set changed since is read again"
+
+	| map cache bytes count |
+	map := aCharacterSet byteArrayMap.
+	(map class == ByteArray and: [ map size = 256 ]) ifFalse: [ ^ nil ].
+	cache := SeparatorBytes.
+	(cache notNil and: [ (cache at: 1) == aCharacterSet and: [ (cache at: 2) = map ] ]) ifTrue: [
+		^ cache at: 3 ].
+	count := 0.
+	map do: [ :each | each = 0 ifFalse: [ count := count + 1 ] ].
+	bytes := ByteArray new: count.
+	count := 0.
+	1 to: 256 do: [ :index |
+		(map at: index) = 0 ifFalse: [ bytes at: (count := count + 1) put: index - 1 ] ].
+	SeparatorBytes := {
+		                  aCharacterSet.
+		                  map copy.
+		                  bytes }.
+	^ bytes
 ]
 
 { #category : 'lookup' }
