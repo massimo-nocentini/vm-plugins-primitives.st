@@ -203,12 +203,14 @@ Metacello new
 | `allImplementorsOf:` of `#printOn:`, `#initialize`, `#=` and `#ifEmpty:` | 27 → 11.5 | 65 → 17.5 |
 | 100,000 `respondsTo: #asDateAndTime` of SmallIntegers | 61 → 29.5 | 294 → 56.5 |
 | 2,000 Date subtractions (`Timespan>>#-` asks `respondsTo:`; measured without the overrides of dates, whose shortcut answers most operands without it) | 2.5 → 2.25 | 7.9 → 6.45 |
-| `Microdown asRichText:` of the 87 KB document (its `$` made `S`, so that no math is rendered: that asks the network), the master of this repository → this override, median of 3 processes, each the median of 5 to 30 runs | 844 → 447 | 2516 → 1475 |
-| 3,000 `nextPutAll:` of small Texts with attributes into a WriteStream on a Text | 136 → 49.5 | 382 → 169 |
-| `Text streamContents:` of 1,500 words, each `withAttribute:do:` | 329 → 153 | 949 → 512 |
-| 800 `,` of small Texts | 12.6 → 4.7 | 31 → 14 |
-| 1,500 `addAttribute:from:to:` on a Text of 20,000 characters | 96.9 → 63.6 | 299 → 217 |
-| 20,000 `addAttribute:from:to:` on new Texts of 11 characters (one run) | 32.7 → 24.2 | 123 → 125 |
+| `Microdown asRichText:` of the 87 KB document (its `$` made `S`, so that no math is rendered: that asks the network), the master of this repository → this override, median of 3 processes, each the median of 5 to 30 runs | 857 → 456 | 2633 → 1533 |
+| 3,000 `nextPutAll:` of small Texts with attributes into a WriteStream on a Text | 142 → 53 | 397 → 175 |
+| `Text streamContents:` of 1,500 words, each `withAttribute:do:` | 347 → 154 | 973 → 513 |
+| 800 `,` of small Texts | 13.1 → 4.8 | 32 → 15 |
+| 1,500 `addAttribute:from:to:` on a Text of 20,000 characters | 103 → 65 | 307 → 222 |
+| 20,000 `addAttribute:from:to:` on new Texts of 11 characters (one run; on the WebAssembly VM Pharo's code, below the minimum of 100 runs) | 34.2 → 25.1 | 125 → 120 |
+| In one image, Pharo's method and the override swapped (min of 7 rounds natively, 5 in node): 20,000 `'hello world' asText addAttribute:` (the whole copy) | 18.1 → 14.6 | 69 → 69 |
+| the same, attributes of 3 characters in 20 Texts of 12 / 36 / 300 characters (8 / 24 / 200 runs) | 1.29 / 1.31 / 1.53 times | 0.99 / 0.99 / 1.13 times |
 
 - **The arithmetic of dates** in Pharo 12 and 13, where `DateAndTime>>#-` asks `respondsTo:` too (Cog, then node, for Pharo 12): dates 4.0 → 1.3 and 12.3 → 4.3 ms, dateArith 101 → 64 and 218 → 127 ms (`addMonths:` of Pharo 12 still reads the local offset, 1.2 µs on Cog), dateTime 118 → 49 and 375 → 200 ms. What still runs Pharo's code after a few tests costs what it costs, or less (Pharo's code there sends the other overrides): `addDays:` of days out of its range or counts that are not SmallIntegers (0.82 to 1.0 times Pharo's time, per process), subtractions of Floats, Fractions, ScaledDecimals and LargeIntegers in Pharo 14 and 15 (0.95 to 1.0); in Pharo 12 and 13 these subtractions take 0.4 to 0.8 times Pharo's time, strings 0.95 to 0.97, `+` of a Date, a Month, a Fraction or a proxy 0.6 to 0.87 times, and `addMonths:` of LargeInteger counts 0.75 to 0.88 times. The reads of midnights take 0.96 to 0.99 times Pharo's time on Cog and 0.93 to 0.98 in node. The printing of Dates is unchanged by these overrides: what makes it faster is the printing of integers above.
 - **Subclasses of a user** of Date, DateAndTime or Duration (stock Pharo 12 to 15 has none) are slower than with Pharo's code alone, by the tests that find they are not the classes of the fast paths: as an operand of `-`, asked `respondsTo:` after two comparisons and a quick send, 2 to 4% on Cog and 4 to 7% in node, whatever the subclass defines; the calendar of a DateAndTime of a subclass (`month`, `year`), whose `dayMonthYearDo:` runs Pharo's code after one comparison of its class, 1 to 2%, and 3 to 6% at midnight (Pharo's method with only that comparison in front measures the same, 1.6%). Answering `respondsTo:` for such a subclass, as Pharo's lookup does, takes a look at its class side: it made the subclasses without methods there 2 to 4 times faster, but those with methods there 5 to 12% slower, and was not kept.
