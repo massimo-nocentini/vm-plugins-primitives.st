@@ -1,9 +1,9 @@
 "
 I check the override of `String class>>#stringHash:initialHash:` (package `VM-Plugins-Primitives-Overrides-Strings`) and Pharo's code that the package puts in `WideString class` and `WideSymbol class`. Every answer is compared with two others: that of `reference:from:`, my own loop (the arithmetic of the primitive in Smalltalk: the low 28 bits of (hash + element) * 16r19660D), and that of `pharo:from:`, Pharo's code of the method (`pharoSource`, the same in Pharo 12 to 15) compiled for `String class` but not installed. Every error is compared too: its class with that of `reference:from:`, its class and its text with that of Pharo's code. Some answers are compared with constants answered by Pharo's code in a fresh image (`testKnownAnswers`).
 
-The inputs: random ByteStrings and ByteSymbols of every length from 0 to 2,000 whose bytes take all 256 values, strings of only 0 and only 255 bytes, from initial hashes of every range (0, the bounds of 28 and 32 bits, negative ones, `SmallInteger maxVal` and `minVal`, random SmallIntegers of both signs, LargeIntegers, and objects that are not integers, where every way raises the same error); every ByteSymbol and WideSymbol of the image and the ByteStrings and WideStrings it holds; WideStrings, ByteArrays, Arrays, a subclass of ByteString whose `size` is not its number of bytes, and other objects, which keep Pharo's code; objects whose `size` answers what is not a SmallInteger (`VMPrimitiveOverridesSized`); `String>>#hash` of WideStrings and WideSymbols; and the methods of Pharo that send it to `String` (`MCMethodDefinition>>#hash`, `Path>>#hash`).
+The inputs: random ByteStrings and ByteSymbols of every length from 0 to 2,000 whose bytes take all 256 values, random WideStrings and WideSymbols of every length from 0 to 300 (code points up to 16r10FFFF, and words up to 16rFFFFFFFF), strings of only 0 and only 255 bytes, from initial hashes of every range (0, the bounds of 28 and 32 bits, negative ones, `SmallInteger maxVal` and `minVal`, random SmallIntegers of both signs, LargeIntegers, and objects that are not integers, where every way raises the same error); every ByteSymbol and WideSymbol of the image and the ByteStrings and WideStrings it holds; WideStrings, ByteArrays, Arrays, a subclass of ByteString whose `size` is not its number of bytes, and other objects, which keep Pharo's code; objects whose `size` answers what is not a SmallInteger (`VMPrimitiveOverridesSized`); `String>>#hash` of WideStrings and WideSymbols; other receivers than `String` (`Symbol`, and `ByteString`, `WideString` and `WideSymbol` running the override); and the methods of Pharo that send it to `String` (`MCMethodDefinition>>#hash`, `Path>>#hash`). `testMessages` compares, besides the answers, the messages that the override and Pharo's code send to the string, to its size and to the initial hash (`VMPrimitiveOverridesRecorder`), and to objects that answer another class to `class` (`VMPrimitiveOverridesImpostor`). `testWithoutByteStringMethod` removes `ByteString class>>#stringHash:initialHash:`, which the fast path sends, and checks that the override still answers, without calling itself again.
 
-I also check that the three methods hold Pharo's code (`testPharoCode`), and that they read no variable and send no method of this repository (`testSelfContained`): Monticello hashes its definitions through the override while it loads, before it initializes any class, so a variable that an initialization sets would be undeclared when the override first runs. Without the `MiscPrimitivePlugin`'s `primitiveStringHash`, `ByteString class>>#stringHash:initialHash:` runs its own copy of the loop and every comparison still holds.
+I also check that the three methods hold Pharo's code, the override with its fast paths in their places (`testPharoCode`), and that they read no variable and send no method of this repository (`testSelfContained`): Monticello hashes its definitions through the override while it loads, before it initializes any class, so a variable that an initialization sets would be undeclared when the override first runs. Without the `MiscPrimitivePlugin`'s `primitiveStringHash`, `ByteString class>>#stringHash:initialHash:` runs its own copy of the loop and every comparison still holds.
 "
 Class {
 	#name : 'VMPrimitiveOverridesStringHashTest',
@@ -15,6 +15,16 @@ Class {
 	#category : 'VM-Plugins-Primitives-Overrides-Tests',
 	#package : 'VM-Plugins-Primitives-Overrides-Tests'
 }
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesStringHashTest >> answerAndLogOf: aBlock [
+	"{ the answer of answerOf:. the selectors logged while aBlock ran }: aBlock takes the log"
+
+	| log answer |
+	log := OrderedCollection new.
+	answer := self answerOf: [ aBlock value: log ].
+	^ { answer. log asArray }
+]
 
 { #category : 'helpers' }
 VMPrimitiveOverridesStringHashTest >> answerOf: aBlock [
@@ -57,6 +67,20 @@ VMPrimitiveOverridesStringHashTest >> codeLinesOf: aSource [
 		   | trimmed |
 		   trimmed := line trimBoth.
 		   trimmed isEmpty or: [ (trimmed beginsWith: '"Override of Pharo''s method') or: [ trimmed beginsWith: '"Pharo''s code of' ] ] ]) asArray
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesStringHashTest >> fastPathLines [
+	"The lines of the override between the unrolled loops and Pharo's loop, without their indentation"
+
+	^ #( 'stringClass := MirrorPrimitives classOf: aString.'
+	     '((stringClass == ByteString or: [ stringClass == ByteSymbol or: [ stringClass == WideString or: [ stringClass == WideSymbol ] ] ])'
+	     'and: [ (MirrorPrimitives classOf: hash) == SmallInteger ]) ifTrue: ['
+	     '(self == String and: [ stringClass == ByteString or: [ stringClass == ByteSymbol ] ]) ifTrue: ['
+	     '^ ByteString stringHash: aString initialHash: hash ].'
+	     '16r3FFFFFFF + 1 == 16r40000000 ifTrue: ['
+	     '1 to: stringSize do: [ :pos | hash := hash + (aString basicAt: pos) * 16r19660D bitAnd: 16rFFFFFFF ].'
+	     '^ hash ] ].' )
 ]
 
 { #category : 'data' }
@@ -144,7 +168,7 @@ VMPrimitiveOverridesStringHashTest >> setUp [
 
 { #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testAllLengths [
-	"Random ByteStrings and ByteSymbols of every length from 0 to 2,000, each from 6 initial hashes taken in turn from initialHashes, and those of the lengths 0 to 64 from all of them (the sizes around the test of the size among them)"
+	"Random ByteStrings and ByteSymbols of every length from 0 to 2,000, each from 6 initial hashes taken in turn from initialHashes, and those of the lengths 0 to 64 from all of them (the unrolled sizes 1 to 3 and the first sizes of the fast paths among them)"
 
 	| hashes strings |
 	hashes := self initialHashes.
@@ -225,6 +249,51 @@ VMPrimitiveOverridesStringHashTest >> testKnownAnswers [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesStringHashTest >> testMessages [
+	"The override sends to the string, to its size and to the initial hash the messages that Pharo's code sends them, in the same order, and no other, and it answers, or raises, the same: objects that answer another class to class (ByteString, ByteSymbol, WideString, WideSymbol, String or Object) and a size that grows at each size or not (VMPrimitiveOverridesImpostor); strings of 0 to 30 elements, sizes (0 to 6, nil, a Fraction, a Point) and initial hashes (SmallIntegers, a LargeInteger, nil) that record what they receive (VMPrimitiveOverridesRecorder); and a size of nil whose MessageNotUnderstood is resumed with false, which is signalled as many times as with Pharo's code"
+
+	| strings count pharoCount answer pharoAnswer |
+	{ ByteString. ByteSymbol. WideString. WideSymbol. String. Object } do: [ :claimed |
+		#( 0 1 2 3 4 5 30 ) do: [ :size |
+			#( 0 1 ) do: [ :step |
+				#( 0 13312 ) do: [ :hash |
+					self
+						assert: (self answerAndLogOf: [ :log | String stringHash: (VMPrimitiveOverridesImpostor claiming: claimed size: size step: step log: log) initialHash: hash ])
+						equals: (self answerAndLogOf: [ :log | self pharo: (VMPrimitiveOverridesImpostor claiming: claimed size: size step: step log: log) from: hash ]) ] ] ] ].
+	{ 0. 1. 2. 3. 4. 5. 6. nil. 5 / 2. 3 @ 3 } do: [ :size |
+		#( 0 13312 ) do: [ :hash |
+			self
+				assert: (self answerAndLogOf: [ :log | String stringHash: (VMPrimitiveOverridesSized size: (VMPrimitiveOverridesRecorder on: size log: log)) initialHash: hash ])
+				equals: (self answerAndLogOf: [ :log | self pharo: (VMPrimitiveOverridesSized size: (VMPrimitiveOverridesRecorder on: size log: log)) from: hash ]) ] ].
+	strings := OrderedCollection new.
+	#( 0 1 2 3 4 5 8 30 ) do: [ :size |
+		strings add: (self randomByteString: size).
+		strings add: (self randomWideString: size) ].
+	strings do: [ :string |
+		#( 0 13312 -1 ) do: [ :hash |
+			self
+				assert: (self answerAndLogOf: [ :log | String stringHash: (VMPrimitiveOverridesRecorder on: string log: log) initialHash: hash ])
+				equals: (self answerAndLogOf: [ :log | self pharo: (VMPrimitiveOverridesRecorder on: string log: log) from: hash ]) ].
+		{ 0. 13312. 16r123456789AB. nil } do: [ :hash |
+			self
+				assert: (self answerAndLogOf: [ :log | String stringHash: string initialHash: (VMPrimitiveOverridesRecorder on: hash log: log) ])
+				equals: (self answerAndLogOf: [ :log | self pharo: string from: (VMPrimitiveOverridesRecorder on: hash log: log) ]) ] ].
+	count := 0.
+	answer := [ String stringHash: (VMPrimitiveOverridesSized size: nil) initialHash: 0 ]
+		          on: MessageNotUnderstood
+		          do: [ :error |
+			          count := count + 1.
+			          error resume: false ].
+	pharoCount := 0.
+	pharoAnswer := [ self pharo: (VMPrimitiveOverridesSized size: nil) from: 0 ]
+		               on: MessageNotUnderstood
+		               do: [ :error |
+			               pharoCount := pharoCount + 1.
+			               error resume: false ].
+	self assert: { answer. count } equals: { pharoAnswer. pharoCount }
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testNotSmallIntegerInitialHashes [
 	"LargeIntegers, whose low 28 bits the override passes to the primitive, and objects that are not integers, where the override raises the error of Pharo's code"
 
@@ -236,7 +305,7 @@ VMPrimitiveOverridesStringHashTest >> testNotSmallIntegerInitialHashes [
 
 { #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testOddSizes [
-	"Objects whose size is not a SmallInteger, or whose size is not their number of bytes: the override answers, or raises, what Pharo's code does, whatever the initial hash. It compares the size with 2 <= stringSize, the comparison the loop makes next with 1, after the class of aString, which is not a ByteString for these objects, would not have had to be read; an object whose size answers a Point, nil, a String or an Array makes both raise the same error, or answer the same"
+	"Objects whose size is not a SmallInteger, or whose size is not their number of bytes: the override answers, or raises, what Pharo's code does, whatever the initial hash. The override compares the size only with ==, which sends nothing, so an object whose size answers a Point, nil, a String or an Array makes both raise the same error, or answer the same; testMessages checks that no other message reaches them"
 
 	| objects subclass |
 	objects := OrderedCollection new.
@@ -281,6 +350,27 @@ VMPrimitiveOverridesStringHashTest >> testOtherClasses [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesStringHashTest >> testOtherReceivers [
+	"Symbol, which inherits the override, and the override run with ByteString, WideString and WideSymbol as receivers (as when their class has no method of its own) answer reference:from: and Pharo's code for ByteStrings, ByteSymbols, WideStrings and WideSymbols of 0 to 70 elements from every initial hash: only String takes ByteString's primitive, the others the shorter loop"
+
+	| method strings |
+	method := String class >> #stringHash:initialHash:.
+	strings := OrderedCollection new.
+	0 to: 70 do: [ :size |
+		strings add: (self randomByteString: size).
+		strings add: (self randomWideString: size) ].
+	strings addAll: (strings collect: [ :each | each asSymbol ]).
+	strings do: [ :string |
+		self initialHashes do: [ :hash |
+			| expected |
+			expected := self pharo: string from: hash.
+			self assert: (self reference: string from: hash) equals: expected.
+			self assert: (Symbol stringHash: string initialHash: hash) equals: expected.
+			{ ByteString. WideString. WideSymbol } do: [ :receiver |
+				self assert: (method valueWithReceiver: receiver arguments: { string. hash }) equals: expected ] ] ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testPharoCallers [
 	"MCMethodDefinition>>#hash and Path>>#hash, which send String stringHash:initialHash:, answer what reference:from: computes from their strings; Path>>#hash of segments of 0 to 3 bytes and of WideStrings too"
 
@@ -309,23 +399,36 @@ VMPrimitiveOverridesStringHashTest >> testPharoCallers [
 
 { #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testPharoCode [
-	"WideString class>>#stringHash:initialHash: and WideSymbol class>>#stringHash:initialHash: hold Pharo's code without a change; the override holds it too, with its test between Pharo's second statement and the loop"
+	"WideString class>>#stringHash:initialHash: and WideSymbol class>>#stringHash:initialHash: hold Pharo's code without a change. The override holds it too, every line compared without its indentation: Pharo's temporaries and stringClass, Pharo's first two statements, 0 elements answering hash, the body of Pharo's loop unrolled for 1, 2 and 3 elements (basicAt: 1, 2, 3 in the place of basicAt: pos), the fast paths (fastPathLines), and Pharo's loop and its answer"
 
-	| pharo override |
+	| pharo body unrolled expected override |
 	pharo := self codeLinesOf: self pharoSource.
 	self assert: (self codeLinesOf: (WideString class >> #stringHash:initialHash:) sourceCode) equals: pharo.
 	self assert: (self codeLinesOf: (WideSymbol class >> #stringHash:initialHash:) sourceCode) equals: pharo.
-	override := self codeLinesOf: (String class >> #stringHash:initialHash:) sourceCode.
-	self assert: override size equals: pharo size + 2.
-	self assert: (override first: 3) equals: (pharo first: 3).
-	self assert: ((override at: 4) trimBoth beginsWith: '(2 <= stringSize and: [').
-	self assert: (override at: 5) trimBoth equals: '^ ByteString stringHash: aString initialHash: hash ].'.
-	self assert: (override allButFirst: 5) equals: (pharo allButFirst: 3)
+	pharo := pharo collect: [ :each | each trimBoth ].
+	self assert: (pharo at: 4) equals: '1 to: stringSize do: [:pos |'.
+	self assert: (pharo at: 9) equals: '].'.
+	body := pharo copyFrom: 5 to: 8.
+	unrolled := [ :count |
+		(1 to: count) inject: #(  ) into: [ :lines :index |
+			lines , (body collect: [ :line | line copyReplaceAll: 'basicAt: pos' with: 'basicAt: ' , index printString ]) ] ].
+	expected := OrderedCollection new.
+	expected add: '| stringSize hash low stringClass |'.
+	expected addAll: (pharo copyFrom: 2 to: 3).
+	expected add: 'stringSize == 0 ifTrue: [ ^ hash ].'.
+	1 to: 3 do: [ :count |
+		expected add: 'stringSize == ' , count printString , ' ifTrue: ['.
+		expected addAll: (unrolled value: count).
+		expected add: '^ hash ].' ].
+	expected addAll: self fastPathLines.
+	expected addAll: (pharo allButFirst: 3).
+	override := (self codeLinesOf: (String class >> #stringHash:initialHash:) sourceCode) collect: [ :each | each trimBoth ].
+	self assert: override equals: expected asArray
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testSelfContained [
-	"The override and the copies of Pharo's code are the only methods of VM-Plugins-Primitives-Overrides-Strings, which defines no class; the variables they read are globals of Pharo, classes of Pharo's packages (no variable is undeclared, none is of this repository), and every message they send has an implementor in Pharo's packages: they work as soon as they are compiled, whatever is loaded with them, before them or after them, as in one load of Monticello, which hashes its definitions through the override before it initializes any class (Iceberg's Load), or after an older version of the other packages is loaded"
+	"The override and the copies of Pharo's code are the only methods of VM-Plugins-Primitives-Overrides-Strings, which defines no class; the variables they read are globals of Pharo, classes of Pharo's packages (no variable is undeclared, none is of this repository), and every message they send has an implementor in Pharo's packages (the override sends no class: it reads classes with Pharo's MirrorPrimitives class>>#classOf:, primitive 111): they work as soon as they are compiled, whatever is loaded with them, before them or after them, as in one load of Monticello, which hashes its definitions through the override before it initializes any class (Iceberg's Load), or after an older version of the other packages is loaded"
 
 	| package methods |
 	package := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Strings'.
@@ -342,7 +445,47 @@ VMPrimitiveOverridesStringHashTest >> testSelfContained [
 			self assert: (Smalltalk allClassesAndTraits anySatisfy: [ :class |
 					 { class instanceSide. class classSide } anySatisfy: [ :behavior |
 						 (behavior includesSelector: selector) and: [ ((behavior >> selector) package name beginsWith: 'VM-Plugins-Primitives') not ] ] ]) ] ].
-	self assert: ((String class >> #stringHash:initialHash:) literals select: [ :each | each isVariableBinding ]) asSet equals: ({ #ByteString. #ByteSymbol. #SmallInteger } collect: [ :each | Smalltalk globals associationAt: each ]) asSet.
+	self assert: ((String class >> #stringHash:initialHash:) literals select: [ :each | each isVariableBinding ]) asSet equals: ({ #ByteString. #ByteSymbol. #WideString. #WideSymbol. #SmallInteger. #String. #MirrorPrimitives } collect: [ :each | Smalltalk globals associationAt: each ]) asSet.
+	self deny: ((String class >> #stringHash:initialHash:) messages includes: #class).
+	self assert: (MirrorPrimitives class >> #classOf:) package name equals: 'ReflectionMirrors-Primitives'.
+	self assert: (MirrorPrimitives class >> #classOf:) primitive equals: 111.
 	self assert: (ByteString class >> #stringHash:initialHash:) package name equals: 'Collections-Strings'.
 	self assert: (ByteString class >> #stringHash:initialHash:) primitive equals: 117
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesStringHashTest >> testWideStrings [
+	"Random WideStrings of every length from 0 to 300 and WideSymbols of 0 to 39, and WideStrings whose words are all 0, 16r10FFFF, 16r7FFFFFFF or 16rFFFFFFFF, from initial hashes of every range: the shorter loop of the override answers what Pharo's code and reference:from: answer"
+
+	| hashes strings |
+	hashes := self initialHashes.
+	strings := (0 to: 300) collect: [ :size | self randomWideString: size ].
+	self assertStrings: strings from: (hashes first: 12) , (hashes last: 6).
+	self assertStrings: ((strings first: 40) collect: [ :each | each asSymbol ]) from: hashes.
+	#( 0 16r10FFFF 16r7FFFFFFF 16rFFFFFFFF ) do: [ :word |
+		#( 1 2 3 4 5 17 100 ) do: [ :size |
+			| string |
+			string := WideString new: size.
+			1 to: size do: [ :index | string basicAt: index put: word ].
+			self assertStrings: { string } from: hashes ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesStringHashTest >> testWithoutByteStringMethod [
+	"Without ByteString class>>#stringHash:initialHash:, the send of the fast path reaches the override again, with ByteString as receiver, which then takes the shorter loop instead of calling itself again: the answers are Pharo's. The hashes run in a process of their own, stopped after half a second at most, so that a method that calls itself without an end fails the test instead of filling the memory; the method is put back, and the caches flushed, in any case"
+
+	| method strings expected answers process |
+	method := ByteString class >> #stringHash:initialHash:.
+	strings := ((0 to: 20) , #( 64 300 )) collect: [ :size | self randomByteString: size ].
+	expected := strings collect: [ :each | self pharo: each from: 13312 ].
+	[
+	ByteString class methodDict removeKey: #stringHash:initialHash:.
+	#stringHash:initialHash: flushCache.
+	process := [ answers := strings collect: [ :each | String stringHash: each initialHash: 13312 ] ] forkAt: Processor userBackgroundPriority.
+	50 timesRepeat: [ answers ifNil: [ (Delay forMilliseconds: 10) wait ] ] ] ensure: [
+		process ifNotNil: [ process terminate ].
+		ByteString class methodDict at: #stringHash:initialHash: put: method.
+		#stringHash:initialHash: flushCache ].
+	self assert: (ByteString class >> #stringHash:initialHash:) identicalTo: method.
+	self assert: answers equals: expected
 ]

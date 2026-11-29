@@ -2,7 +2,7 @@ Extension { #name : 'WideString' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Strings' }
 WideString class >> stringHash: aString initialHash: speciesHash [
-	"Pharo's code of String class>>#stringHash:initialHash: (Collections-Strings), unchanged. String>>#hash of a WideString sends stringHash:initialHash: to its class; without this method it would reach the override of String class>>#stringHash:initialHash: (VM-Plugins-Primitives-Overrides-Strings) and pay its test of the size and of the class for nothing, since only bytes take its fast path. Removing this method leaves the same answers"
+	"Pharo's code of String class>>#stringHash:initialHash: (Collections-Strings), unchanged. String>>#hash of a WideString sends stringHash:initialHash: to its class; this method keeps that hash Pharo's code, as in an image without the package, instead of the override of String class>>#stringHash:initialHash: (VM-Plugins-Primitives-Overrides-Strings), which is for the senders of stringHash:initialHash: to String. Removing this method leaves the same answers"
 
 	| stringSize hash low |
 	stringSize := aString size.
