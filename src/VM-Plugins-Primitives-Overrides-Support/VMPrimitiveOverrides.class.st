@@ -15,6 +15,7 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
 - `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
+- `PackageOrganizer>>#packageMatchingExtensionName:` (behind `CategoryConverter` and the reading of class definitions by Monticello, `packageForProtocol:`, `ensurePackageMatching:`) looks the name up in an index of the names of the packages, their characters mapped through `CaseInsensitiveOrder` as Pharo's comparisons map them (`packageIndexFor:`), instead of comparing the name with every package twice; the index is dropped when `PackageOrganizer>>#basicRegisterPackage:`, `#basicUnregisterPackage:` or `Package>>#name:` (of a registered package) is sent, or when the dictionary of the packages or its size is not the one it was built from, and built again at the second lookup after that. Pharo's code answers when two names map to the same characters (it answers the first one it meets), when a key is not the name of its package, and for names that are not ByteStrings or ByteSymbols;
 - the arithmetic of dates (`Timespan>>#-`, `Date>>#addDays:`, `#addMonths:`, `DateAndTime>>#+`, `#dayMonthYearDo:` and, in Pharo 12 and 13, `DateAndTime>>#-`) is overridden by the packages `VM-Plugins-Primitives-Overrides-Dates` and those of its versions, with `VMPrimitiveDateOverrides`, which need no plugin and none of my methods but `hidden`, so that loading an older version of these packages leaves them as they are.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
@@ -43,6 +44,10 @@ Class {
 		'LookupRoot',
 		'LookupSelectors',
 		'LookupVerified',
+		'PackageIndex',
+		'PackageIndexPackages',
+		'PackageIndexTable',
+		'PackageIndexTally',
 		'Plugins',
 		'PluginsSession'
 	],
@@ -322,8 +327,9 @@ VMPrimitiveOverrides class >> lookupClasses [
 
 { #category : 'lookup' }
 VMPrimitiveOverrides class >> methodChanged: aMethodAnnouncement [
-	"A method was added, changed or removed (SystemAnnouncer): if its selector is one of the checks, the behaviors of lookupFallbacks are forgotten (their class sides may have changed), and if its class is one of lookupClasses, the checks are verified again; a change of OrderedCollection>>#select:thenCollect: is verified too (implementorsLoop)"
+	"A method was added, changed or removed (SystemAnnouncer): if its selector is one of the checks, the behaviors of lookupFallbacks are forgotten (their class sides may have changed), and if its class is one of lookupClasses, the checks are verified again; a change of OrderedCollection>>#select:thenCollect: is verified too (implementorsLoop). A change of one of the methods of PackageOrganizer or Package that drop the index of the names of packages drops it (packageIndexHookSelectors)"
 
+	((self packageIndexHookSelectors includes: aMethodAnnouncement selector) and: [ aMethodAnnouncement methodClass == PackageOrganizer or: [ aMethodAnnouncement methodClass == Package ] ]) ifTrue: [ self flushPackageIndex ].
 	(aMethodAnnouncement selector == #select:thenCollect: and: [ aMethodAnnouncement methodClass == OrderedCollection ]) ifTrue: [
 		^ self verifyLookup ].
 	(self lookupSelectors includes: aMethodAnnouncement selector) ifFalse: [ ^ self ].
@@ -620,6 +626,7 @@ VMPrimitiveOverrides class >> initialize [
 
 	Hidden := false.
 	Base64Maps := nil.
+	self flushPackageIndex.
 	PluginsSession := nil.
 	self updateGcd.
 	SessionManager default registerUserClassNamed: self name.
@@ -686,6 +693,127 @@ VMPrimitiveOverrides class >> primBase64Encode: bytes from: start to: stop optio
 	"A new ByteString, the characters written into destOrNil, a status word (an Integer), or nil when the primitive failed (the SimdUTFPlugin of pharo-vm, docs/SimdUTF.md)"
 
 	<primitive: 'primitiveBase64Encode' module: 'SimdUTFPlugin' error: ec>
+	^ nil
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> flushPackageIndex [
+	"Forget the index of the names of packages (packageIndexFor:)"
+
+	PackageIndexPackages := nil.
+	PackageIndex := nil
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> foldCase: aString table: table [
+	"A new ByteString of the characters of aString (a ByteString or a ByteSymbol), each mapped through table as the comparisons of Pharo map it when they ignore the case (String>>#sameAs:, #beginsWith:caseSensitive:, with CaseInsensitiveOrder), or nil when the primitive of MiscPrimitivePlugin failed"
+
+	| size folded |
+	size := aString size.
+	folded := ByteString new: size.
+	folded replaceFrom: 1 to: size with: aString startingAt: 1.
+	^ (self primTranslate: folded from: 1 to: size table: table) ifNotNil: [ folded ]
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packageIndexFor: packages [
+	"The index of the names of packages (the dictionary of a PackageOrganizer, from the names of its packages to them), or nil when there is none: at the first lookup after packages changed (or after another dictionary was looked up), which Pharo's code answers, and when the index cannot answer as Pharo's code does (packageIndexOf:table:). The index is built at the second lookup and kept while the dictionary, its size and CaseInsensitiveOrder are the same objects, until PackageOrganizer>>#basicRegisterPackage:, #basicUnregisterPackage: or Package>>#name: drops it (packagesChanged:, packageRenamed:)"
+
+	| table |
+	table := String caseInsensitiveOrderForOverrides.
+	(PackageIndexPackages == packages and: [ PackageIndexTally = packages size and: [ PackageIndexTable == table ] ]) ifFalse: [
+		PackageIndex := nil.
+		PackageIndexPackages := packages.
+		PackageIndexTally := packages size.
+		PackageIndexTable := table.
+		^ nil ].
+	PackageIndex ifNil: [ PackageIndex := (self packageIndexOf: packages table: table) ifNil: [ false ] ].
+	^ PackageIndex == false ifFalse: [ PackageIndex ]
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packageIndexHookSelectors [
+	"The selectors of the methods that drop the index of the names of packages: PackageOrganizer>>#basicRegisterPackage: and #basicUnregisterPackage:, the only ones that change the dictionary of the packages after PackageOrganizer>>#initialize, and Package>>#name:, the only one that changes the name of a Package"
+
+	^ #( #basicRegisterPackage: #basicUnregisterPackage: #name: )
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packageIndexHooksArePresent [
+	"Whether PackageOrganizer>>#basicRegisterPackage:, #basicUnregisterPackage: and Package>>#name: are the overrides that drop the index of the names of packages (they send packagesChanged: or packageRenamed:): Package>>#name: comes with the packages of the versions of Pharo, loaded after VM-Plugins-Primitives-Overrides"
+
+	^ ((PackageOrganizer compiledMethodAt: #basicRegisterPackage: ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :method | method hasLiteral: #packagesChanged: ])
+		  and: [
+			  ((PackageOrganizer compiledMethodAt: #basicUnregisterPackage: ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :method | method hasLiteral: #packagesChanged: ])
+				  and: [ (Package compiledMethodAt: #name: ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :method | method hasLiteral: #packageRenamed: ] ] ]
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packageIndexOf: packages table: table [
+	"A Dictionary from the name of each package of packages, its characters mapped through table (foldCase:table:), to the package, or to the Dictionary itself for the names that two packages map to; or nil when a key of packages is not a ByteSymbol, or not the name of its package, or the package is not a Package or an UndefinedPackage (whose names are their slot, or a constant); also nil when the methods that drop the index are not those of this package (packageIndexHooksArePresent)"
+
+	| index |
+	self packageIndexHooksArePresent ifFalse: [ ^ nil ].
+	index := Dictionary new: packages size * 2.
+	packages keysAndValuesDo: [ :key :package |
+		| folded |
+		(key class == ByteSymbol and: [ (package class == Package or: [ package class == UndefinedPackage ]) and: [ package name == key ] ]) ifFalse: [ ^ nil ].
+		folded := (self foldCase: key table: table) ifNil: [ ^ nil ].
+		index at: folded put: ((index includesKey: folded)
+				 ifTrue: [ index ]
+				 ifFalse: [ package ]) ].
+	^ index
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packageMatchingExtensionName: aString in: packages [
+	"What PackageOrganizer>>#packageMatchingExtensionName: answers for aString when packages is its dictionary of packages: the package named aString; else the package whose name is aString ignoring the case; else the package whose name followed by a $- begins aString ignoring the case, the longest; else nil. Or myself when Pharo's code must answer: when hidden, when aString is not a ByteString or a ByteSymbol, when there is no index (packageIndexFor:), and when two packages have the name of the answer ignoring the case (Pharo's code answers the first one it meets)"
+
+	| index table folded found dash position |
+	self hidden ifTrue: [ ^ self ].
+	(aString class == ByteString or: [ aString class == ByteSymbol ]) ifFalse: [ ^ self ].
+	packages at: aString asSymbol ifPresent: [ :package | ^ package ].
+	index := (self packageIndexFor: packages) ifNil: [ ^ self ].
+	table := PackageIndexTable.
+	folded := (self foldCase: aString table: table) ifNil: [ ^ self ].
+	found := index at: folded ifAbsent: [ nil ].
+	found ifNotNil: [
+		^ found == index
+			  ifTrue: [ self ]
+			  ifFalse: [ found ] ].
+	"a name followed by a $- that begins aString: the longest first; an empty name is never chosen"
+	dash := Character value: (table at: $- asInteger + 1).
+	position := folded size.
+	[ position > 1 ] whileTrue: [
+		(folded at: position) == dash ifTrue: [
+			found := index at: (folded copyFrom: 1 to: position - 1) ifAbsent: [ nil ].
+			found ifNotNil: [
+				^ found == index
+					  ifTrue: [ self ]
+					  ifFalse: [ found ] ] ].
+		position := position - 1 ].
+	^ nil
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packageRenamed: aPackage [
+	"Sent by Package>>#name: before it changes the name of aPackage: the index of the names is dropped when aPackage is in the dictionary it was built from, under its name"
+
+	PackageIndexPackages ifNotNil: [ :packages | (packages at: aPackage name ifAbsent: [ nil ]) == aPackage ifTrue: [ self flushPackageIndex ] ]
+]
+
+{ #category : 'packages' }
+VMPrimitiveOverrides class >> packagesChanged: packages [
+	"Sent by PackageOrganizer>>#basicRegisterPackage: and #basicUnregisterPackage: before they change packages, their dictionary of packages: the index of the names is dropped when it is about packages"
+
+	packages == PackageIndexPackages ifTrue: [ self flushPackageIndex ]
+]
+
+{ #category : 'primitives' }
+VMPrimitiveOverrides class >> primTranslate: aByteString from: start to: stop table: table [
+	"Not nil (myself) when the bytes start to stop of aByteString have been replaced by the bytes of table (a ByteArray of 256) at their value plus one; nil, aByteString unchanged, when the primitive failed (MiscPrimitivePlugin, the primitive of ByteString class>>#translate:from:to:table:)"
+
+	<primitive: 'primitiveTranslateStringWithTable' module: 'MiscPrimitivePlugin'>
 	^ nil
 ]
 
