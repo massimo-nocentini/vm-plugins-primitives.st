@@ -196,9 +196,9 @@ Metacello new
 | `SHA256 hashMessage:` of 1,000,000 bytes | 845 → 5.3 | 4463 → 8 |
 | `SHA256 new hashStream:` of a `ZnBufferedReadStream` of 20,000 bytes (block by block) | 17.0 → 0.32 | 89 → 1.1 |
 | 1,000 HMAC-SHA256 of 32 bytes, one key | 224 → 12.5 | 1182 → 41 |
-| `allSendersOf:` of `#printOn:`, `#add:` and `#ifEmpty:` (Pharo 15; the IDE benchmark image, the images one after the other, the median of 5 runs of 3 processes; Pharo 12 to 14 ask for the index once per query already: Pharo 12 258 → 253 natively, 781 → 772 in node) | 341 → 292 | 1088 → 883 |
-| `allReferencesTo:` of the bindings of `OrderedCollection` and `Transcript` (same) | 217 → 181 | 685 → 555 |
-| `allReferencesTo: #printString do:` (same; Pharo 12: 98 → 86 natively, 310 → 260 in node) | 111 → 95 | 331 → 281 |
+| `allSendersOf:` of `#printOn:`, `#add:` and `#ifEmpty:` (Pharo 15; the IDE benchmark image, the images one after the other, the median of 5 runs of 3 processes; Pharo 12 to 14 ask for the index once per query already: Pharo 12 255 → 254 natively, within 2% in node) | 341 → 293 | 1088 → 883 |
+| `allReferencesTo:` of the bindings of `OrderedCollection` and `Transcript` (same) | 218 → 181 | 684 → 555 |
+| `allReferencesTo: #printString do:` (same; Pharo 12: 98 → 86 natively, 310 → 260 in node) | 111 → 95 | 329 → 282 |
 | `allSendersOf: #value:`, a special selector (same) | 286 → 265 | 1124 → 1053 |
 | `hasSelector: #add:` of the methods of Collection and its subclasses (same) | 3.0 → 1.3 | 12 → 5 |
 | `respondsTo:` and `canUnderstand:` of the 21,961 subclasses of Object | 72 → 39 | 183 → 72.5 |
