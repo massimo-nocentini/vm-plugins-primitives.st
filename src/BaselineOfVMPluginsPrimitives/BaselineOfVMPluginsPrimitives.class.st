@@ -53,7 +53,11 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'VM-Plugins-Primitives-Overrides-Dates'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Dates-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Text-Support'
-			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			with: [
+				spec
+					requires: #( 'VM-Plugins-Primitives-Overrides-Support' );
+					preLoadDoIt: #textSupportPreLoad;
+					postLoadDoIt: #textSupportPostLoad ];
 			package: 'VM-Plugins-Primitives-Overrides-Text'
 			with: [
 				spec
@@ -111,6 +115,22 @@ BaselineOfVMPluginsPrimitives >> cairoPluginPostLoad [
 
 	(Smalltalk globals at: #CairoPlugin ifAbsent: [ nil ]) ifNotNil: [ :c |
 		c refreshAfterLoad ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> textSupportPostLoad [
+	"After VM-Plugins-Primitives-Overrides-Text-Support is loaded: the switch of the override of RunArray>>#copyReplaceFrom:to:with: back to what VMPrimitiveOverrides hidden gives (textSupportPreLoad set it to SmallInteger maxVal; VMPrimitiveTextOverrides class>>#initialize runs only when its package is first loaded or its source changes)"
+
+	(Smalltalk globals at: #VMPrimitiveTextOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
+		class hidden: (Smalltalk globals at: #VMPrimitiveOverrides) hidden ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> textSupportPreLoad [
+	"Before VM-Plugins-Primitives-Overrides-Text-Support is loaded over a version of it: Monticello installs its methods one by one, and a new copyReplaceRunsFrom:to:with: may send a method of the package that is not installed yet. The switch of the override, when it exists, is set to SmallInteger maxVal, so that the override runs Pharo's code until textSupportPostLoad"
+
+	(Smalltalk globals includesKey: #VMPrimitiveTextOverridesRuns) ifTrue: [
+		Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: SmallInteger maxVal ]
 ]
 
 { #category : 'doits' }

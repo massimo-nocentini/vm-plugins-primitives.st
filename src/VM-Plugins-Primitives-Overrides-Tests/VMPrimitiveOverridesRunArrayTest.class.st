@@ -1,11 +1,11 @@
 "
 I check the override of `RunArray>>#copyReplaceFrom:to:with:` (behind the appends, replacements, concatenations and attributes of Texts): on generated RunArrays and Texts, everything that can be seen of the answer and of the receiver is what Pharo's code gives, which the same override runs with `VMPrimitiveOverrides hidden: true`: the runs, the values (the same objects, slot by slot), the cache `lastIndex`, `lastRun`, `lastOffset` of the answer and of the receiver, and the errors.
 
-The RunArrays have from 1 to 300 runs, of lengths 0 to 4, and values among equal objects that are not the same (empty Arrays, Arrays of attributes, 1 and 1.0, nil); their cache is empty, loaded by `at:` of an index from -1 to the size + 2 (also beyond the size + 1, where `at:setRunOffsetAndValue:` answers past the last run), or one that does not hold (as `coalesce` leaves it); some have runs that are negative, Floats, Fractions, LargeIntegers, nil or Points (`testOddRuns` puts one at each place, with indexes around it and from 1). The replacements are RunArrays of 0 to 5 runs (with zero or Float runs), the receiver itself, or an Array; `testEdges` adds receivers without runs and replacements whose values are fewer or more than their runs. The indexes go from -1 to the size + 3, `stop` from `start - 3` on, and some are Floats or nil. Every answer is also checked to be neither the receiver nor the replacement, and to hold none of their Arrays (`sharing:with:`), as Pharo's.
+The RunArrays have from 1 to 300 runs, of lengths 0 to 4, and values among equal objects that are not the same (empty Arrays, Arrays of attributes, 1 and 1.0, nil); their cache is empty, loaded by `at:` of an index from -1 to the size + 2 (also beyond the size + 1, where `at:setRunOffsetAndValue:` answers past the last run), or one that does not hold (as `coalesce` leaves it); some have runs that are negative, Floats, Fractions, LargeIntegers, nil or Points (`testOddRuns` puts one at each place, with indexes around it and from 1). The replacements are RunArrays of 0 to 5 runs (with zero or Float runs), the receiver itself, or an Array; `testEdges` adds receivers without runs, replacements whose values are fewer or more than their runs, caches that do not hold at lastIndex 0 to 4 (the bounds up to which Pharo's first `at:setRunOffsetAndValue:` uses the cache: 1 for start > 1, stop + 1 for start = 1), and an empty replacement whose cache is set (`removeAll` keeps it), which a whole copy must not copy. The indexes go from -1 to the size + 3, `stop` from `start - 3` on, and some are Floats or nil. Every answer is also checked to be neither the receiver nor the replacement, and to hold none of their Arrays (`sharing:with:`), as Pharo's.
 
 The comparisons sent to the values, and the receiver's cache at each, are checked by `testComparisons`, with values that record them (`VMPrimitiveOverridesLoggedValue`), also when an addition of runs fails (`testErrorsInMerges`), and when such a value's `=` changes the receiver through RunArray's own messages, during the first or the second comparison (`testChangedDuringComparison`); a read-only receiver signals as many `ModificationForbidden` (`testReadOnly`).
 
-Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove, and that `VMPrimitiveTextOverrides class>>#unload`, which Monticello sends when `-Text-Support` is removed, sets the switch to `runsHidden` (`SmallInteger maxVal`); `testMinimum` also checks that the baseline's `textOverridesPreLoad` makes a nil switch a SmallInteger, before the override is loaded.
+Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove, and that `VMPrimitiveTextOverrides class>>#unload`, which Monticello sends when `-Text-Support` is removed, sets the switch to `runsHidden` (`SmallInteger maxVal`); `testMinimum` also checks that the baseline's `textOverridesPreLoad` makes a nil switch a SmallInteger, before the override is loaded, and that `textSupportPreLoad` and `textSupportPostLoad` hold Pharo's code while `-Text-Support` is loaded over a version of it, then set the switch back.
 
 `testTextSequences` applies the same random sequence of operations to two Texts, one with Pharo's code: `replaceFrom:to:with:`, `nextPutAll:` of a WriteStream and of a TextStream, `addAttribute:from:to:`, `removeAttribute:from:to:`, `copyReplaceFrom:to:with:`, `,`, `reversed`, `copyFrom:to:`, `append:`, `prepend:`, `at:put:` and `mapValues:` and `coalesce` of the runs; after each, the strings, the runs, the attributes, the caches, the answers, `printString` and `asString` must agree. `testMicrodown` renders a document both ways.
 "
@@ -336,6 +336,22 @@ VMPrimitiveOverridesRunArrayTest >> testEdges [
 			replacementRuns size = replacementValues size ifFalse: [
 				#( #( 1 0 ) #( 1 2 ) #( 1 7 ) #( 1 8 ) #( 3 4 ) #( 4 3 ) #( 6 5 ) #( 8 7 ) #( 9 8 ) ) do: [ :indexes |
 					cases add: [ { (RunArray runs: #( 2 3 3 ) values: #( #a #b #c )). (RunArray runs: replacementRuns copy values: replacementValues copy). indexes first. indexes second } ] ] ] ] ].
+	"a cache that does not hold, at lastIndex from 0 to 4 (and 9), for start = 1 (stop 1 to 3, Pharo's first at:setRunOffsetAndValue: is at stop + 1: it uses the cache up to lastIndex = stop + 1) and for start 2 and 3 (at 1: it uses the cache up to lastIndex = 1)"
+	#( 0 1 2 3 4 9 ) do: [ :cached |
+		#( #( 1 1 ) #( 1 2 ) #( 1 3 ) #( 2 2 ) #( 3 4 ) ) do: [ :indexes |
+			cases add: [
+				| array |
+				array := RunArray runs: #( 2 2 2 2 ) copy values: #( #a #b #c #d ) copy.
+				array instVarNamed: #lastIndex put: cached; instVarNamed: #lastRun put: 1; instVarNamed: #lastOffset put: 0.
+				{ array. (RunArray runs: #( 1 ) values: #( #x )). indexes first. indexes second } ] ] ].
+	"an empty replacement whose cache is set (removeAll keeps it): the whole copy answers a new RunArray, not a copy of it; and prefixes, edits and appends with it"
+	#( #( 1 4 ) #( 1 9 ) #( 1 1 ) #( 1 0 ) #( 2 3 ) #( 5 4 ) #( 3 2 ) ) do: [ :indexes |
+		cases add: [
+			| replacement |
+			replacement := RunArray runs: #( 3 ) copy values: #( #y ) copy.
+			replacement at: 2.
+			replacement removeAll.
+			{ (RunArray runs: #( 2 2 ) values: #( #a #b )). replacement. indexes first. indexes second } ] ].
 	cases do: [ :make | self assert: (self runCopyReplace: make value) sameAs: (self pharo: [ self runCopyReplace: make value ]) ]
 ]
 
@@ -647,6 +663,17 @@ VMPrimitiveOverridesRunArrayTest >> testMinimum [
 					 ifNil: [ VMPrimitiveTextOverrides runsMinimumOfThisVM ]
 					 ifNotNil: [ value ]) ] ].
 	self assert: VMPrimitiveTextOverrides runsMinimum equals: 0.
+	"the doits around a load of -Text-Support: Pharo's code while its methods are installed, then the switch as hidden gives it"
+	{ false. true } do: [ :hidden |
+		VMPrimitiveTextOverrides runsMinimum: 0 during: [
+			(Smalltalk globals at: #BaselineOfVMPluginsPrimitives) new textSupportPreLoad.
+			self assert: VMPrimitiveTextOverrides runsMinimum equals: SmallInteger maxVal.
+			VMPrimitiveOverrides hidden: hidden.
+			[ (Smalltalk globals at: #BaselineOfVMPluginsPrimitives) new textSupportPostLoad.
+			self assert: VMPrimitiveTextOverrides runsMinimum equals: (hidden
+					 ifTrue: [ SmallInteger maxVal ]
+					 ifFalse: [ VMPrimitiveTextOverrides runsMinimumOfThisVM ]) ] ensure: [ VMPrimitiveOverrides hidden: false ] ] ].
+	self assert: VMPrimitiveTextOverrides runsMinimum equals: 0.
 	random := Random seed: 7.
 	#( 100 1000 ) do: [ :minimum |
 		VMPrimitiveTextOverrides runsMinimum: minimum during: [
@@ -664,7 +691,7 @@ VMPrimitiveOverridesRunArrayTest >> testPackages [
 
 	| helpers older sent |
 	self assert: (RunArray >> #copyReplaceFrom:to:with:) package name equals: 'VM-Plugins-Primitives-Overrides-Text'.
-	helpers := #( #copyReplaceRunsFrom:to:with: #naturalSize #naturalRuns #naturalRunsSize #cacheHoldsRunAt:size: #seekRunOf:at: #startSeekOf:at:size: ) collect: [ :each | RunArray >> each ].
+	helpers := #( #copyReplaceRunsFrom:to:with: #copyRuns:values:upTo:offset:with:values:merging:from:first:upTo:offset:merging:rest:stop: #takeRuns:values: #naturalSize #naturalRuns #naturalRunsSize #hasNaturalRuns #cacheHoldsFirstRun #cacheHoldsRunAt: #loadCacheAt:size:from:sum: ) collect: [ :each | RunArray >> each ].
 	helpers do: [ :each | self assert: each package name equals: 'VM-Plugins-Primitives-Overrides-Text-Support' ].
 	self assert: VMPrimitiveTextOverrides package name equals: 'VM-Plugins-Primitives-Overrides-Text-Support'.
 	older := Set new.
