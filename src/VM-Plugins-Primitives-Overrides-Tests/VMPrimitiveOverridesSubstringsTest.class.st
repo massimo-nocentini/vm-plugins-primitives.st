@@ -207,8 +207,10 @@ VMPrimitiveOverridesSubstringsTest >> testFastPath [
 	self assert: VMPrimitiveOverrides usesStrtok.
 	self assert: ('a,b' primSplitBytesBy: ',' inclusive: false) equals: #( 'a' 'b' ).
 	self assert: (#'a,b' primSplitBytesBy: #',' inclusive: false) equals: #( 'a' 'b' ).
-	self assert: ('a b' substringsByCharacterSet: CharacterSet separators) equals: #( 'a' 'b' ).
-	self assert: ('a b' substringsByCharacterSet: (String classPool at: #CSSeparators)) equals: #( 'a' 'b' ).
+	"the first call with a map not kept keeps it, the next one finds it"
+	{ CharacterSet separators. (String classPool at: #CSSeparators) } do: [ :each |
+		VMPrimitiveOverrides bytesOfCharacterSet: each.
+		self assert: ('a b' substringsByCharacterSet: each) equals: #( 'a' 'b' ) ].
 	self assert: ('' primSplitBytesBy: ',' inclusive: false) equals: #(  ).
 	self assert: ('a,b' asWideString primSplitBytesBy: ',' inclusive: false) isNil.
 	self assert: VMPrimitiveOverrides strtokSetSize equals: (Smalltalk vm isRunningCogit ifTrue: [ 3 ] ifFalse: [ 1 ]).
