@@ -353,9 +353,16 @@ VMPrimitiveOverridesSubstringsTest >> testCharacterSetChangedByAnotherProcess [
 	[
 	[ Time millisecondClockValue < deadline ] whileTrue: [
 		string substrings: y.
-		[ self assert: (answers includes: (string substrings: x)) ] on: Error do: [ :error | errors add: error class ].
+		[
+		| answer |
+		answer := string substrings: x.
+		(answers includes: answer) ifFalse: [ errors add: answer ] ]
+			on: Error
+			do: [ :error | errors add: error class ].
 		(count := count + 1) \\ 16 = 0 ifTrue: [ self assertKeptMapsAgree ] ] ] ensure: [ stop := true ].
-	(Delay forMilliseconds: 20) wait.
+	"the toggler ends at its next wake-up: wait for it (up to 5 s, the WebAssembly VM's delays can be late) before the answers that need the set unchanged"
+	deadline := Time millisecondClockValue + 5000.
+	[ toggler isTerminated or: [ Time millisecondClockValue > deadline ] ] whileFalse: [ (Delay forMilliseconds: 5) wait ].
 	self assert: errors asArray equals: #(  ).
 	self assertKeptMapsAgree.
 	3 timesRepeat: [ self assert: (string substrings: x) equals: (self pharo: [ string substrings: x ]) ].
