@@ -5,7 +5,7 @@ The RunArrays have from 1 to 300 runs, of lengths 0 to 4, and values among equal
 
 The comparisons sent to the values, and the receiver's cache at each, are checked by `testComparisons`, with values that record them (`VMPrimitiveOverridesLoggedValue`), also when an addition of runs fails (`testErrorsInMerges`), and when such a value's `=` changes the receiver through RunArray's own messages, during the first or the second comparison (`testChangedDuringComparison`); a read-only receiver signals as many `ModificationForbidden` (`testReadOnly`).
 
-Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove, and that `VMPrimitiveTextOverrides class>>#unload`, which Monticello sends when `-Text-Support` is removed, sets the switch to nil.
+Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove, and that `VMPrimitiveTextOverrides class>>#unload`, which Monticello sends when `-Text-Support` is removed, sets the switch to `runsHidden` (`SmallInteger maxVal`); `testMinimum` also checks that the baseline's `textOverridesPreLoad` makes a nil switch a SmallInteger, before the override is loaded.
 
 `testTextSequences` applies the same random sequence of operations to two Texts, one with Pharo's code: `replaceFrom:to:with:`, `nextPutAll:` of a WriteStream and of a TextStream, `addAttribute:from:to:`, `removeAttribute:from:to:`, `copyReplaceFrom:to:with:`, `,`, `reversed`, `copyFrom:to:`, `append:`, `prepend:`, `at:put:` and `mapValues:` and `coalesce` of the runs; after each, the strings, the runs, the attributes, the caches, the answers, `printString` and `asString` must agree. `testMicrodown` renders a document both ways.
 "
@@ -628,7 +628,7 @@ VMPrimitiveOverridesRunArrayTest >> testErrorsInMerges [
 
 { #category : 'tests' }
 VMPrimitiveOverridesRunArrayTest >> testMinimum [
-	"The switch: nil while hidden, the minimum of this VM else; under minimums of 100 and 1,000 runs (Pharo's code for fewer runs) every answer is still Pharo's"
+	"The switch: runsHidden (SmallInteger maxVal) while hidden, the minimum of this VM else, never nil (the baseline's textOverridesPreLoad replaces a nil); under minimums of 100 and 1,000 runs (Pharo's code for fewer runs) every answer is still Pharo's"
 
 	| random |
 	self assert: VMPrimitiveTextOverrides runsMinimumOfThisVM equals: (Smalltalk vm isRunningCogit
@@ -637,8 +637,15 @@ VMPrimitiveOverridesRunArrayTest >> testMinimum [
 	self assert: VMPrimitiveTextOverrides runsMinimum equals: 0.
 	VMPrimitiveTextOverrides runsMinimum: 5 during: [
 		VMPrimitiveOverrides hidden: true.
-		[ self assert: VMPrimitiveTextOverrides runsMinimum isNil ] ensure: [ VMPrimitiveOverrides hidden: false ].
+		[ self assert: VMPrimitiveTextOverrides runsMinimum equals: SmallInteger maxVal ] ensure: [ VMPrimitiveOverrides hidden: false ].
 		self assert: VMPrimitiveTextOverrides runsMinimum equals: VMPrimitiveTextOverrides runsMinimumOfThisVM ].
+	self assert: VMPrimitiveTextOverrides runsHidden equals: SmallInteger maxVal.
+	{ nil. 0. 7 } do: [ :value |
+		VMPrimitiveTextOverrides runsMinimum: value during: [
+			(Smalltalk globals at: #BaselineOfVMPluginsPrimitives) new textOverridesPreLoad.
+			self assert: VMPrimitiveTextOverrides runsMinimum equals: (value
+					 ifNil: [ VMPrimitiveTextOverrides runsMinimumOfThisVM ]
+					 ifNotNil: [ value ]) ] ].
 	self assert: VMPrimitiveTextOverrides runsMinimum equals: 0.
 	random := Random seed: 7.
 	#( 100 1000 ) do: [ :minimum |
@@ -701,7 +708,7 @@ VMPrimitiveOverridesRunArrayTest >> testReadOnly [
 
 { #category : 'tests' }
 VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
-	"When VM-Plugins-Primitives-Overrides-Text-Support is removed, Monticello sends VMPrimitiveTextOverrides class>>#unload, which sets the switch to nil and unregisters the class from the SessionManager: the override then runs Pharo's code and sends none of the methods of that package. Here unload is sent, then the methods are taken out of their classes: Texts work, and answer what Pharo's code answers; initialize sets the switch and the registration again"
+	"When VM-Plugins-Primitives-Overrides-Text-Support is removed, Monticello sends VMPrimitiveTextOverrides class>>#unload, which sets the switch to runsHidden and unregisters the class from the SessionManager: the override then runs Pharo's code and sends none of the methods of that package. Here unload is sent, then the methods are taken out of their classes: Texts work, and answer what Pharo's code answers; initialize sets the switch and the registration again"
 
 	| support methods blocks expected actual |
 	support := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Text-Support'.
@@ -720,7 +727,7 @@ VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
 	self assert: (SessionManager default hasRegistered: VMPrimitiveTextOverrides name).
 	[
 	VMPrimitiveTextOverrides unload.
-	self assert: VMPrimitiveTextOverrides runsMinimum isNil.
+	self assert: VMPrimitiveTextOverrides runsMinimum equals: SmallInteger maxVal.
 	self deny: (SessionManager default hasRegistered: VMPrimitiveTextOverrides name).
 	methods do: [ :each | each methodClass methodDict removeKey: each selector ].
 	self deny: (RunArray includesSelector: #copyReplaceRunsFrom:to:with:).
@@ -735,7 +742,7 @@ VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
 
 { #category : 'tests' }
 VMPrimitiveOverridesRunArrayTest >> testFastPathTaken [
-	"The override calls copyReplaceRunsFrom:to:with: for a receiver of at least as many runs as the switch, not for fewer, nor while the switch is nil; appends and attributes of Texts reach it. A method that counts its calls, and answers nil (Pharo's code then runs), takes its place meanwhile"
+	"The override calls copyReplaceRunsFrom:to:with: for a receiver of at least as many runs as the switch, not for fewer, nor while it is runsHidden (SmallInteger maxVal); appends and attributes of Texts reach it. A method that counts its calls, and answers nil (Pharo's code then runs), takes its place meanwhile"
 
 	| original spy calls two one replacement |
 	original := RunArray >> #copyReplaceRunsFrom:to:with:.
@@ -758,7 +765,7 @@ VMPrimitiveOverridesRunArrayTest >> testFastPathTaken [
 	self assert: (calls value: 2 value: two) equals: 1.
 	self assert: (calls value: 2 value: one) equals: 0.
 	self assert: (calls value: 3 value: two) equals: 0.
-	self assert: (calls value: nil value: two) equals: 0.
+	self assert: (calls value: SmallInteger maxVal value: two) equals: 0.
 	self assert: (calls value: 0 value: [
 			 | stream |
 			 stream := WriteStream on: '' asText.

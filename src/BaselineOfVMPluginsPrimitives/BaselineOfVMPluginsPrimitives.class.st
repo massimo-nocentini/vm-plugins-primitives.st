@@ -55,7 +55,10 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'VM-Plugins-Primitives-Overrides-Text-Support'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Text'
-			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Text-Support' ) ];
+			with: [
+				spec
+					requires: #( 'VM-Plugins-Primitives-Overrides-Text-Support' );
+					preLoadDoIt: #textOverridesPreLoad ];
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-Text' ) ].
 		spec
@@ -108,6 +111,18 @@ BaselineOfVMPluginsPrimitives >> cairoPluginPostLoad [
 
 	(Smalltalk globals at: #CairoPlugin ifAbsent: [ nil ]) ifNotNil: [ :c |
 		c refreshAfterLoad ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> textOverridesPreLoad [
+	"Before VM-Plugins-Primitives-Overrides-Text is loaded: the override of RunArray>>#copyReplaceFrom:to:with: compares runs size with the global variable VMPrimitiveTextOverridesRuns, which must then be a SmallInteger (VMPrimitiveTextOverrides class>>#initialize sets it when its package is first loaded; an earlier version left it nil while hidden)"
+
+	(Smalltalk globals at: #VMPrimitiveTextOverridesRuns ifAbsent: [ nil ]) class == SmallInteger ifFalse: [
+		Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: ((Smalltalk globals at: #VMPrimitiveTextOverrides ifAbsent: [ nil ])
+				 ifNil: [ SmallInteger maxVal ]
+				 ifNotNil: [ :class |
+					 class hidden: (Smalltalk globals at: #VMPrimitiveOverrides) hidden.
+					 class runsMinimum ]) ]
 ]
 
 { #category : 'doits' }
