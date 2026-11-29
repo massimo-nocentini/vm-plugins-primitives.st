@@ -1,6 +1,6 @@
 Extension { #name : 'RunArray' }
 
-{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+{ #category : '*VM-Plugins-Primitives-Overrides-Text-Support' }
 RunArray >> cacheHoldsRunAt: position size: size [
 	"Whether my lastRun and lastOffset are those that at:setRunOffsetAndValue: finds for lastIndex, a SmallInteger, from my first run (my runs being SmallIntegers not below 0 that add up to size): then it finds from them what it finds from my first run, for every index from lastIndex on. position is an Array of two slots that seekRunOf:at: may use"
 
@@ -13,11 +13,12 @@ RunArray >> cacheHoldsRunAt: position size: size [
 	^ lastRun == (position at: 1) and: [ lastOffset == (index - 1 - (position at: 2)) ]
 ]
 
-{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+{ #category : '*VM-Plugins-Primitives-Overrides-Text-Support' }
 RunArray >> copyReplaceRunsFrom: start to: stop with: replacement [
 	"The answer of the code of RunArray>>#copyReplaceFrom:to:with:, (self copyFrom: 1 to: start - 1) , replacement , (self copyFrom: stop + 1 to: self size), made at once from my runs and those of replacement; or nil, when that code must run.
-	The answer is a new RunArray with the runs and the values of that code's (the values are the same objects), and its cache empty, as that code's. My lastIndex, lastRun and lastOffset end as that code's at:setRunOffsetAndValue: leaves them: at my size when stop is below it, else at start - 1, and before each comparison of two values they are as they are there before it. The values compared with ~= are those that the two concatenations compare, in their order, and their answers are taken as ifTrue: takes them.
-	The answer is made when I and replacement are RunArrays (not of a subclass) holding Arrays of the same size as their runs, replacement is not me, every run of mine is a SmallInteger not below 0 and so is their sum, my size (naturalRunsSize for more than 8 runs), 1 <= start, start - 1 <= stop, start - 1 <= my size, and start > 1 or stop < my size; and when the first at:setRunOffsetAndValue: of that code (of index 1, or stop + 1 when start = 1) ignores my cache (lastIndex nil, or a SmallInteger after that index) or the cache holds the run and offset of lastIndex (cacheHoldsRunAt:size:). Then the runs that at:setRunOffsetAndValue: finds, the first one whose end reaches the index, are found from the sums of the runs before them, from the nearer end, as seekRunOf:at: finds them"
+	The answer is a new RunArray with the runs and the values of that code's (the values are the same objects), and its cache empty, as that code's. My lastIndex, lastRun and lastOffset end as that code's at:setRunOffsetAndValue: leaves them: at my size when stop is below it, else at start - 1, and before each comparison of two values they are as they are there before it. The values compared with ~= are those that the two concatenations compare, in their order, and their answers are taken as ifTrue: takes them. Nothing is answered or done before the checks below, which send no message to my runs or values.
+	When start = 1, (self copyFrom: 1 to: 0) , replacement makes a copy of replacement and touches nothing of mine, so self size, the first thing that code sends to me, is sent first here: when it answers a SmallInteger that stop reaches (the whole copy, as Text>>#addAttribute: makes), that code answers a copy of replacement (its cache included), or an empty RunArray when replacement has no runs, without touching my cache: so here, then; else that code runs here with this size (it compares stop + 1 with it, as its copyFrom:to: does), so that self size is sent once.
+	For start > 1 the answer is made when I and replacement are RunArrays (not of a subclass) holding Arrays of the same size as their runs, replacement is not me, every run of mine is a SmallInteger not below 0 and so is their sum, my size (naturalRunsSize for more than 8 runs), start - 1 <= stop, start - 1 <= my size, I am not read-only (that code's at:setRunOffsetAndValue: writes my cache), the first and the last run of replacement, which that code may add to a run of mine, are SmallIntegers, and the first at:setRunOffsetAndValue: of that code (of index 1) ignores my cache (lastIndex nil, or a SmallInteger after 1) or the cache holds the run and offset of lastIndex (cacheHoldsRunAt:size:). Then the runs that at:setRunOffsetAndValue: finds, the first one whose end reaches the index, are found from the sums of the runs before them, from the nearer end, as seekRunOf:at: finds them"
 
 	| count size replacementRuns replacementValues replacementCount prefix suffix target run sum length firstRun startRun startOffset stopRun stopOffset lastRunIndex lastRunOffset merge mergeLast total newRuns newValues index first |
 	(self class == RunArray and: [ replacement class == RunArray and: [ replacement ~~ self ] ]) ifFalse: [ ^ nil ].
@@ -31,6 +32,13 @@ RunArray >> copyReplaceRunsFrom: start to: stop with: replacement [
 	(replacementRuns class == Array and: [ replacementValues class == Array ]) ifFalse: [ ^ nil ].
 	replacementCount := replacementRuns size.
 	replacementValues size = replacementCount ifFalse: [ ^ nil ].
+	start = 1 ifTrue: [
+		size := self size.
+		(size class == SmallInteger and: [ size <= stop ]) ifTrue: [
+			^ replacementCount = 0
+				  ifTrue: [ RunArray new ]
+				  ifFalse: [ replacement copy ] ].
+		^ (self copyFrom: 1 to: start - 1) , replacement , (self copyFrom: stop + 1 to: size) ].
 	count <= 8
 		ifTrue: [
 			"a few runs: their classes are checked one by one, which costs less than the handler"
@@ -47,7 +55,8 @@ RunArray >> copyReplaceRunsFrom: start to: stop with: replacement [
 	start - 1 > size ifTrue: [ ^ nil ].
 	prefix := start > 1.
 	suffix := stop < size.
-	(prefix or: [ suffix ]) ifFalse: [ ^ nil ].
+	(replacementCount = 0 or: [ (replacementRuns at: 1) class == SmallInteger and: [ (replacementRuns at: replacementCount) class == SmallInteger ] ]) ifFalse: [ ^ nil ].
+	self isReadOnlyObject ifTrue: [ ^ nil ].
 	(lastIndex isNil or: [ lastIndex class == SmallInteger and: [ lastIndex > (prefix ifTrue: [ 1 ] ifFalse: [ stop + 1 ]) ] ]) ifFalse: [
 		lastIndex class == SmallInteger ifFalse: [ ^ nil ].
 		(self cacheHoldsRunAt: (Array new: 2) size: size) ifFalse: [ ^ nil ] ].
@@ -169,9 +178,9 @@ RunArray >> copyReplaceRunsFrom: start to: stop with: replacement [
 	^ RunArray runs: newRuns values: newValues
 ]
 
-{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+{ #category : '*VM-Plugins-Primitives-Overrides-Text-Support' }
 RunArray >> naturalRunsSize [
-	"The sum of my runs, when each of them is a SmallInteger not below 0 and so is the sum; else -1. A run that is not an Integer is sent bitOr: before it is added, and raises MessageNotUnderstood: the caller catches it. The loop is unrolled by 8: in the interpreter of the WebAssembly VM, the loop of RunArray>>#size costs more than its additions"
+	"The sum of my runs, when each of them is a SmallInteger not below 0 and so is the sum; else -1. A run that is not an Integer is sent bitOr: before it is added, and raises MessageNotUnderstood: the caller catches it. The loop is unrolled by 8: of the loops that check the runs it is the fastest measured, 1.1 to 1.3 times the time of RunArray>>#size, which checks nothing, in the WebAssembly VM (for 20 to 600 runs), 1.2 times on Cog; a loop that tests the class of each run takes twice that time"
 
 	| sum bits index limit run |
 	sum := 0.
@@ -206,7 +215,7 @@ RunArray >> naturalRunsSize [
 		  ifFalse: [ -1 ]
 ]
 
-{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+{ #category : '*VM-Plugins-Primitives-Overrides-Text-Support' }
 RunArray >> seekRunOf: index at: position [
 	"position holds a run and the sum of the runs before it; move it to the first run whose end reaches index, the run in which at:setRunOffsetAndValue: finds index. My runs are SmallIntegers not below 0, and index is between 1 and their sum"
 
@@ -222,7 +231,7 @@ RunArray >> seekRunOf: index at: position [
 	position at: 1 put: run; at: 2 put: sum
 ]
 
-{ #category : '*VM-Plugins-Primitives-Overrides-Support' }
+{ #category : '*VM-Plugins-Primitives-Overrides-Text-Support' }
 RunArray >> startSeekOf: index at: position size: size [
 	"Put position at my first run or at my last one, the end nearer index, for seekRunOf:at: (size is the sum of my runs)"
 

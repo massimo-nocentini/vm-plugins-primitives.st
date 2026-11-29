@@ -1,0 +1,70 @@
+"
+I hold the switch of the override of `RunArray>>#copyReplaceFrom:to:with:` (behind the appends, replacements, concatenations and attributes of Texts). The override is in the package `VM-Plugins-Primitives-Overrides-Text`; the methods it sends (`RunArray>>#copyReplaceRunsFrom:to:with:` and the methods that one sends) are in my package, `VM-Plugins-Primitives-Overrides-Text-Support`, loaded before it.
+
+Neither package is in an older version of `BaselineOfVMPluginsPrimitives`, and none of their methods is in an older package: loading an older version over this one leaves them as they are, and `RunArray` keeps a `copyReplaceFrom:to:with:` (Monticello does not put back the method an extension replaced: without one, RunArray would inherit `SequenceableCollection>>#copyReplaceFrom:to:with:`, which answers other runs, and Text appends would take a time cubic in their runs).
+
+- The switch is the value of the global variable `VMPrimitiveTextOverridesRuns`, which the override reads without a message: nil while `VMPrimitiveOverrides hidden: true` (which sets it through my `hidden:`) and after I am removed from the system (my `unload`), when Pharo's code runs; else the number of runs of a receiver from which the override makes the copy itself (`runsMinimumOfThisVM`: 0 on Cog; 100 on the interpreter, the WebAssembly VM among them, where Pharo's code is the faster one for fewer runs). It is set again when the image starts (`startUp:`), since the image may start on another VM.
+- `runsMinimum` answers it, for the tests; `runsMinimum:during:` sets it while a block runs.
+"
+Class {
+	#name : 'VMPrimitiveTextOverrides',
+	#superclass : 'Object',
+	#category : 'VM-Plugins-Primitives-Overrides-Text-Support',
+	#package : 'VM-Plugins-Primitives-Overrides-Text-Support'
+}
+
+{ #category : 'switch' }
+VMPrimitiveTextOverrides class >> hidden: aBoolean [
+	"true: the override of RunArray>>#copyReplaceFrom:to:with: runs Pharo's code; false: it makes the copy from runsMinimumOfThisVM runs. Sent by VMPrimitiveOverrides class>>#hidden:"
+
+	Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: (aBoolean == true ifFalse: [ self runsMinimumOfThisVM ])
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveTextOverrides class >> initialize [
+
+	SessionManager default registerUserClassNamed: self name.
+	self hidden: VMPrimitiveOverrides hidden
+]
+
+{ #category : 'switch' }
+VMPrimitiveTextOverrides class >> runsMinimum [
+	"The switch, the value of the global variable VMPrimitiveTextOverridesRuns, which the override reads: nil, Pharo's code; else the number of runs from which the override makes the copy"
+
+	^ Smalltalk globals at: #VMPrimitiveTextOverridesRuns ifAbsent: [ nil ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveTextOverrides class >> runsMinimum: anIntegerOrNil during: aBlock [
+	"The value of aBlock, run with the switch at anIntegerOrNil, then set back"
+
+	| saved |
+	saved := self runsMinimum.
+	Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: anIntegerOrNil.
+	^ aBlock ensure: [ Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: saved ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveTextOverrides class >> runsMinimumOfThisVM [
+	"The number of runs of a receiver from which the override makes the copy itself. On Cog, every number: the override is faster from 1 run (Pharo 15: 1.2 to 1.4 times for attributes of 3 characters in Texts of 4 to 200 runs, 1.5 to 1.9 times for appends of 3 to 150 pieces). On the interpreter (the WebAssembly VM), 100: there, inside these workloads, each line of the override's straight code costs about 0.1 microseconds, where its loops and Pharo's small methods, run again and again, cost little, so that in Texts of 4 to 66 runs the attributes of 3 characters took 4 to 24% more time with the override; for 100 runs it is 1.03 times faster, for 200 runs 1.13 times, and appends gain from 50 pieces on (1.09 to 1.35 times for 50 to 150)"
+
+	^ Smalltalk vm isRunningCogit
+		  ifTrue: [ 0 ]
+		  ifFalse: [ 100 ]
+]
+
+{ #category : 'system startup' }
+VMPrimitiveTextOverrides class >> startUp: resuming [
+	"The image may start on another VM: runsMinimumOfThisVM again"
+
+	self hidden: VMPrimitiveOverrides hidden
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveTextOverrides class >> unload [
+	"Sent when I am removed from the system, before the extension methods of my package are removed: the switch becomes nil, so that the override runs Pharo's code and sends none of the methods of my package, which are removed, then loaded again with me, before my initialize sets the switch"
+
+	SessionManager default unregisterClassNamed: self name.
+	(Smalltalk globals includesKey: #VMPrimitiveTextOverridesRuns) ifTrue: [
+		Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: nil ]
+]

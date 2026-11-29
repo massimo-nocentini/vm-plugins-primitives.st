@@ -3,6 +3,10 @@ I check the override of `RunArray>>#copyReplaceFrom:to:with:` (behind the append
 
 The RunArrays have from 1 to 300 runs, of lengths 0 to 4, and values among equal objects that are not the same (empty Arrays, Arrays of attributes, 1 and 1.0, nil); their cache is empty, loaded by `at:` of an index from -1 to the size + 2 (also beyond the size + 1, where `at:setRunOffsetAndValue:` answers past the last run), or one that does not hold (as `coalesce` leaves it); some have runs that are negative, Floats, Fractions, LargeIntegers, nil or Points. The replacements are RunArrays of 0 to 5 runs (with zero or Float runs), the receiver itself, or an Array. The indexes go from -1 to the size + 3, `stop` from `start - 3` on, and some are Floats or nil.
 
+The comparisons sent to the values, and the receiver's cache at each, are checked by `testComparisons`, with values that record them (`VMPrimitiveOverridesLoggedValue`), also when an addition of runs fails (`testErrorsInMerges`); a read-only receiver signals as many `ModificationForbidden` (`testReadOnly`).
+
+Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove.
+
 `testTextSequences` applies the same random sequence of operations to two Texts, one with Pharo's code: `replaceFrom:to:with:`, `nextPutAll:` of a WriteStream and of a TextStream, `addAttribute:from:to:`, `removeAttribute:from:to:`, `copyReplaceFrom:to:with:`, `,`, `reversed`, `copyFrom:to:`, `append:`, `prepend:`, `at:put:` and `mapValues:` and `coalesce` of the runs; after each, the strings, the runs, the attributes, the caches, the answers, `printString` and `asString` must agree. `testMicrodown` renders a document both ways.
 "
 Class {
@@ -66,9 +70,18 @@ VMPrimitiveOverridesRunArrayTest >> outcome: aBlock [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesRunArrayTest >> pharo: aBlock [
+	"The value of aBlock run by Pharo's code (VMPrimitiveOverrides hidden: true), the switch of the override set back afterwards to what it was"
 
-	VMPrimitiveOverrides hidden: true.
-	^ aBlock ensure: [ VMPrimitiveOverrides hidden: false ]
+	^ VMPrimitiveTextOverrides runsMinimum: VMPrimitiveTextOverrides runsMinimum during: [
+		  VMPrimitiveOverrides hidden: true.
+		  aBlock ensure: [ VMPrimitiveOverrides hidden: false ] ]
+]
+
+{ #category : 'running' }
+VMPrimitiveOverridesRunArrayTest >> performTest [
+	"With the switch at 0: the override makes the copy from 1 run, on every VM"
+
+	VMPrimitiveTextOverrides runsMinimum: 0 during: [ super performTest ]
 ]
 
 { #category : 'data' }
@@ -275,6 +288,21 @@ VMPrimitiveOverridesRunArrayTest >> testEdges [
 		array at: 1.
 		array replace: [ :each | #a ].
 		{ array. (RunArray runs: #( 1 ) values: #( #d )). 1. 2 } ].
+	"whole copies (start = 1, stop at least the size): a copy of the replacement, its cache included"
+	cases add: [
+		| replacement |
+		replacement := RunArray runs: #( 2 1 ) copy values: #( #a #b ) copy.
+		replacement at: 3.
+		{ (RunArray runs: #( 3 2 ) values: #( #a #b )). replacement. 1. 5 } ].
+	cases add: [
+		| replacement |
+		replacement := RunArray runs: #( 2 1 ) copy values: #( #a #b ) copy.
+		replacement at: 2.
+		{ (RunArray runs: ((1 to: 12) collect: [ :index | index \\ 3 ]) values: ((1 to: 12) collect: [ :index | index ])). replacement. 1. 40 } ].
+	cases add: [ { (RunArray runs: #( 0 0 ) values: #( #a #b )). (RunArray runs: #( 1 ) values: #( #c )). 1. 0 } ].
+	cases add: [ { (RunArray runs: #( 3 2 ) values: #( #a #b )). (RunArray runs: #( 1 ) values: #( #c )). 1. 4 } ].
+	cases add: [ { (RunArray runs: #( 3 -2 ) values: #( #a #b )). (RunArray runs: #( 1 ) values: #( #c )). 1. 4 } ].
+	cases add: [ { (RunArray runs: #( 3 2 ) values: #( #a #b )). (RunArray runs: { nil } values: #( #c )). 1. 5 } ].
 	cases do: [ :make | self assert: (self runCopyReplace: make value) sameAs: (self pharo: [ self runCopyReplace: make value ]) ]
 ]
 
@@ -353,7 +381,7 @@ VMPrimitiveOverridesRunArrayTest >> testMicrodown [
 { #category : 'tests' }
 VMPrimitiveOverridesRunArrayTest >> testOverrideIsPresent [
 
-	self assert: (RunArray >> #copyReplaceFrom:to:with:) package name equals: 'VM-Plugins-Primitives-Overrides'.
+	self assert: (RunArray >> #copyReplaceFrom:to:with:) package name equals: 'VM-Plugins-Primitives-Overrides-Text'.
 	"the methods of Pharo that the fast path stands for"
 	self assert: (RunArray lookupSelector: #copyFrom:to:) methodClass equals: RunArray.
 	self assert: (RunArray lookupSelector: #,) methodClass equals: RunArray.
@@ -438,4 +466,289 @@ VMPrimitiveOverridesRunArrayTest >> value: x sameAs: y [
 
 	x == y ifTrue: [ ^ true ].
 	^ x class == Array and: [ y class == Array and: [ x size = y size and: [ (1 to: x size) allSatisfy: [ :index | (x at: index) == (y at: index) ] ] ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRunArrayTest >> comparisonChain: seed [
+	"Six copies, each of the answer of the one before (when it is a RunArray with runs), made from seed, with values that record the comparisons sent to them: after each, the snapshot of the answer and of the receiver (the values as their places among the 8 values made here), and the comparisons recorded during the copy"
+
+	| random context pool make receiver results snapshot |
+	random := Random seed: seed.
+	context := {
+		           OrderedCollection new.
+		           nil }.
+	pool := (1 to: 8) collect: [ :index | VMPrimitiveOverridesLoggedValue tag: index \\ 3 context: context ].
+	make := [ :count |
+	        RunArray
+		        runs: ((1 to: count) collect: [ :index |
+				         (random nextInteger: 8) = 1
+					         ifTrue: [ 0 ]
+					         ifFalse: [ random nextInteger: 3 ] ])
+		        values: ((1 to: count) collect: [ :index | pool at: (random nextInteger: pool size) ]) ].
+	snapshot := [ :array |
+	            (array isKindOf: RunArray)
+		            ifTrue: [
+			            {
+				            array runs copy.
+				            (array values collect: [ :each | pool identityIndexOf: each ]).
+				            (array instVarNamed: #lastIndex).
+				            (array instVarNamed: #lastRun).
+				            (array instVarNamed: #lastOffset) } ]
+		            ifFalse: [ array ] ].
+	receiver := make value: ((random nextInteger: 5) = 1
+			             ifTrue: [ 100 + (random nextInteger: 100) ]
+			             ifFalse: [ random nextInteger: 20 ]).
+	results := OrderedCollection new.
+	6 timesRepeat: [
+		| size start stop replacement answer |
+		size := receiver size.
+		(random nextInteger: 3) = 1 ifTrue: [ [ receiver at: (random nextInteger: size + 1) ] on: Error do: [ :error | ] ].
+		start := random nextInteger: size + 1.
+		stop := start - 1 + (random nextInteger: size - start + 3) - 1.
+		replacement := make value: (random nextInteger: 4) - 1.
+		context first removeAll.
+		context at: 2 put: receiver.
+		answer := [ receiver copyReplaceFrom: start to: stop with: replacement ]
+			          on: Error
+			          do: [ :error | error class name ].
+		context at: 2 put: nil.
+		results
+			add: (snapshot value: answer);
+			add: (snapshot value: receiver);
+			add: context first asArray.
+		((answer isKindOf: RunArray) and: [ answer runs notEmpty ]) ifTrue: [ receiver := answer ] ].
+	^ results asArray
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRunArrayTest >> loggedCase: aBlock [
+	"The outcome of copyReplaceFrom:to:with: of the inputs { receiver. replacement. start. stop } that aBlock answers from a context of VMPrimitiveOverridesLoggedValue, the snapshot of the receiver, and the comparisons recorded"
+
+	| context inputs outcome |
+	context := {
+		           OrderedCollection new.
+		           nil }.
+	inputs := aBlock value: context.
+	context at: 2 put: inputs first.
+	outcome := self outcome: [ inputs first copyReplaceFrom: (inputs at: 3) to: (inputs at: 4) with: inputs second ].
+	context at: 2 put: nil.
+	^ {
+		  outcome printString.
+		  (self snapshot: inputs first) printString.
+		  context first asArray }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testComparisons [
+	"Values that record the comparisons sent to them: the same messages (= and ~=), to the same values with the same arguments, in the same order, and the receiver's cache at each as with Pharo's code, over 1,000 chains of 6 copies"
+
+	| random |
+	random := Random seed: 20261130.
+	1000 timesRepeat: [
+		| seed |
+		seed := random nextInteger: 1000000000.
+		self assert: (self comparisonChain: seed) equals: (self pharo: [ self comparisonChain: seed ]) ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testErrorsInMerges [
+	"A first or last run of the replacement that is not a SmallInteger, where Pharo's code adds it to a run of the receiver (it merges the values at a join): the same error or answer, the receiver's cache as Pharo's code leaves it, the same comparisons before"
+
+	| cases |
+	cases := OrderedCollection new.
+	#( nil 'x' 1.5 #large ) do: [ :odd |
+		| run |
+		run := odd == #large
+			       ifTrue: [ 2 raisedTo: 70 ]
+			       ifFalse: [ odd ].
+		"merge at the first join"
+		cases add: [ :context | {
+				(RunArray runs: #( 2 2 ) copy values: { VMPrimitiveOverridesLoggedValue tag: 1 context: context. VMPrimitiveOverridesLoggedValue tag: 2 context: context }).
+				(RunArray runs: { run } values: { VMPrimitiveOverridesLoggedValue tag: 1 context: context }).
+				2.
+				2 } ].
+		"merge at the second join"
+		cases add: [ :context | {
+				(RunArray runs: #( 2 2 ) copy values: { VMPrimitiveOverridesLoggedValue tag: 1 context: context. VMPrimitiveOverridesLoggedValue tag: 2 context: context }).
+				(RunArray runs: { 1. run } values: { VMPrimitiveOverridesLoggedValue tag: 3 context: context. VMPrimitiveOverridesLoggedValue tag: 2 context: context }).
+				2.
+				2 } ].
+		"merges at both joins, through one run"
+		cases add: [ :context | {
+				(RunArray runs: #( 2 2 ) copy values: { VMPrimitiveOverridesLoggedValue tag: 1 context: context. VMPrimitiveOverridesLoggedValue tag: 1 context: context }).
+				(RunArray runs: { run } values: { VMPrimitiveOverridesLoggedValue tag: 1 context: context }).
+				2.
+				2 } ].
+		"no merge"
+		cases add: [ :context | {
+				(RunArray runs: #( 2 2 ) copy values: { VMPrimitiveOverridesLoggedValue tag: 1 context: context. VMPrimitiveOverridesLoggedValue tag: 2 context: context }).
+				(RunArray runs: { run } values: { VMPrimitiveOverridesLoggedValue tag: 3 context: context }).
+				2.
+				2 } ] ].
+	cases do: [ :make | self assert: (self loggedCase: make) equals: (self pharo: [ self loggedCase: make ]) ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testMinimum [
+	"The switch: nil while hidden, the minimum of this VM else; under minimums of 100 and 1,000 runs (Pharo's code for fewer runs) every answer is still Pharo's"
+
+	| random |
+	self assert: VMPrimitiveTextOverrides runsMinimumOfThisVM equals: (Smalltalk vm isRunningCogit
+			 ifTrue: [ 0 ]
+			 ifFalse: [ 100 ]).
+	self assert: VMPrimitiveTextOverrides runsMinimum equals: 0.
+	VMPrimitiveTextOverrides runsMinimum: 5 during: [
+		VMPrimitiveOverrides hidden: true.
+		[ self assert: VMPrimitiveTextOverrides runsMinimum isNil ] ensure: [ VMPrimitiveOverrides hidden: false ].
+		self assert: VMPrimitiveTextOverrides runsMinimum equals: VMPrimitiveTextOverrides runsMinimumOfThisVM ].
+	self assert: VMPrimitiveTextOverrides runsMinimum equals: 0.
+	random := Random seed: 7.
+	#( 100 1000 ) do: [ :minimum |
+		VMPrimitiveTextOverrides runsMinimum: minimum during: [
+			600 timesRepeat: [
+				self
+					assertCopyReplaceSeed: (random nextInteger: 1000000000)
+					runs: ((random nextInteger: 3) = 1
+							 ifTrue: [ 90 + (random nextInteger: 30) ]
+							 ifFalse: [ random nextInteger: 12 ]) ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testPackages [
+	"The override and the methods it sends are in VM-Plugins-Primitives-Overrides-Text and -Text-Support, which no older version of the baseline names, and send no selector of VM-Plugins-Primitives-Overrides or -Overrides-Support, which an older version replaces: loading one leaves them working"
+
+	| helpers older sent |
+	self assert: (RunArray >> #copyReplaceFrom:to:with:) package name equals: 'VM-Plugins-Primitives-Overrides-Text'.
+	helpers := #( #copyReplaceRunsFrom:to:with: #naturalRunsSize #cacheHoldsRunAt:size: #seekRunOf:at: #startSeekOf:at:size: ) collect: [ :each | RunArray >> each ].
+	helpers do: [ :each | self assert: each package name equals: 'VM-Plugins-Primitives-Overrides-Text-Support' ].
+	self assert: VMPrimitiveTextOverrides package name equals: 'VM-Plugins-Primitives-Overrides-Text-Support'.
+	older := Set new.
+	#( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Support' ) do: [ :name |
+		(PackageOrganizer default packageNamed: name) methods do: [ :each | older add: each selector ] ].
+	self assert: (older includes: #copyReplaceFrom:to:with:) not.
+	sent := Set new.
+	({ RunArray >> #copyReplaceFrom:to:with: } , helpers) do: [ :each | sent addAll: each messages ].
+	self assert: (sent select: [ :each | older includes: each ]) asArray equals: #().
+	"VMPrimitiveTextOverrides sends VMPrimitiveOverrides only hidden, which every version has (hidden: is its own)"
+	sent := Set new.
+	VMPrimitiveTextOverrides class methods do: [ :each | sent addAll: each messages ].
+	self assert: (sent select: [ :each | older includes: each ]) asSet equals: #( #hidden #hidden: ) asSet.
+	self assert: (VMPrimitiveTextOverrides class methods select: [ :each | each hasLiteral: (Smalltalk globals associationAt: #VMPrimitiveOverrides) ]) size equals: 2
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testReadOnly [
+	"A read-only receiver: as many ModificationForbidden as Pharo's code signals (its at:setRunOffsetAndValue: writes the cache), resumed without the store, and the same answer; a whole copy writes nothing"
+
+	#( #( 3 4 ) #( 1 9 ) #( 1 3 ) #( 10 9 ) #( 5 4 ) ) do: [ :indexes |
+		| run |
+		run := [
+		       | receiver count answer |
+		       receiver := RunArray runs: #( 2 3 4 ) copy values: #( #a #b #c ) copy.
+		       receiver at: 2.
+		       receiver beReadOnlyObject.
+		       count := 0.
+		       answer := [ receiver copyReplaceFrom: indexes first to: indexes second with: (RunArray runs: #( 1 ) values: #( #d )) ]
+			                 on: ModificationForbidden
+			                 do: [ :error |
+				                 count := count + 1.
+				                 error resumeUnchecked: nil ].
+		       receiver beWritableObject.
+		       {
+			       (self snapshot: answer).
+			       (self snapshot: receiver).
+			       count } ].
+		self assert: run value sameAs: (self pharo: run) ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
+	"While the switch is nil, as after VM-Plugins-Primitives-Overrides-Text-Support is removed (VMPrimitiveTextOverrides class>>#unload), the override runs Pharo's code and sends none of the methods of that package: with them out of their classes, Texts work, and answer what Pharo's code answers"
+
+	| support methods blocks expected actual |
+	support := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Text-Support'.
+	blocks := {
+		          [
+		          | stream |
+		          stream := WriteStream on: '' asText.
+		          1 to: 30 do: [ :index | stream nextPutAll: ('ab' asText addAttribute: (self attributes at: index \\ 3 + 1); yourself) ].
+		          stream contents ].
+		          [ 'hello world' asText addAttribute: self attributes first from: 2 to: 5; yourself ].
+		          [ 'hello' asText addAttribute: self attributes second; yourself ].
+		          [ ('abc' asText addAttribute: self attributes first; yourself) , ('def' asText addAttribute: self attributes third; yourself) ] }.
+	expected := self pharo: [ blocks collect: [ :each | self snapshot: each value ] ].
+	methods := support methods asArray.
+	self assert: methods size >= 10.
+	[
+	Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: nil.
+	methods do: [ :each | each methodClass methodDict removeKey: each selector ].
+	self deny: (RunArray includesSelector: #copyReplaceRunsFrom:to:with:).
+	actual := blocks collect: [ :each | self snapshot: each value ] ] ensure: [
+		methods do: [ :each | each methodClass methodDict at: each selector put: each ].
+		VMPrimitiveTextOverrides initialize ].
+	self assert: actual sameAs: expected.
+	self assert: VMPrimitiveTextOverrides runsMinimum equals: VMPrimitiveTextOverrides runsMinimumOfThisVM.
+	self assert: (RunArray includesSelector: #copyReplaceRunsFrom:to:with:)
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testFastPathTaken [
+	"The override calls copyReplaceRunsFrom:to:with: for a receiver of at least as many runs as the switch, not for fewer, nor while the switch is nil; appends and attributes of Texts reach it. A method that counts its calls, and answers nil (Pharo's code then runs), takes its place meanwhile"
+
+	| original spy calls two one replacement |
+	original := RunArray >> #copyReplaceRunsFrom:to:with:.
+	Smalltalk globals at: #VMPrimitiveOverridesRunArraySpyCalls put: 0.
+	spy := RunArray compiler compile: 'copyReplaceRunsFrom: start to: stop with: replacement
+	VMPrimitiveOverridesRunArraySpyCalls := VMPrimitiveOverridesRunArraySpyCalls + 1.
+	^ nil'.
+	calls := [ :minimum :block |
+	         Smalltalk globals at: #VMPrimitiveOverridesRunArraySpyCalls put: 0.
+	         VMPrimitiveTextOverrides runsMinimum: minimum during: block.
+	         Smalltalk globals at: #VMPrimitiveOverridesRunArraySpyCalls ].
+	two := [ (RunArray runs: #( 2 3 ) values: #( #a #b )) copyReplaceFrom: 2 to: 2 with: replacement ].
+	one := [ (RunArray runs: #( 5 ) values: #( #a )) copyReplaceFrom: 2 to: 2 with: replacement ].
+	replacement := RunArray runs: #( 1 ) values: #( #c ).
+	[
+	RunArray methodDict at: #copyReplaceRunsFrom:to:with: put: spy.
+	#copyReplaceRunsFrom:to:with: flushCache.
+	self assert: (calls value: 0 value: two) equals: 1.
+	self assert: (calls value: 0 value: one) equals: 1.
+	self assert: (calls value: 2 value: two) equals: 1.
+	self assert: (calls value: 2 value: one) equals: 0.
+	self assert: (calls value: 3 value: two) equals: 0.
+	self assert: (calls value: nil value: two) equals: 0.
+	self assert: (calls value: 0 value: [
+			 | stream |
+			 stream := WriteStream on: '' asText.
+			 stream nextPutAll: 'ab' asText; nextPutAll: ('cd' asText addAttribute: self attributes first; yourself).
+			 stream contents addAttribute: self attributes second from: 2 to: 3 ]) >= 3 ] ensure: [
+		RunArray methodDict at: #copyReplaceRunsFrom:to:with: put: original.
+		#copyReplaceRunsFrom:to:with: flushCache.
+		Smalltalk globals removeKey: #VMPrimitiveOverridesRunArraySpyCalls ifAbsent: [ ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testResumedErrors [
+	"A run that is nil or a Symbol, which RunArray>>#size and at:setRunOffsetAndValue: cannot add or compare, under a handler that counts the signals and resumes them with a number (returns, for one that cannot be resumed): as many signals as with Pharo's code, and the same answer and receiver; for start = 1 the override sends self size first, and once"
+
+	#( #( 1 2 ) #( 1 9 ) #( 1 20 ) #( 3 4 ) #( 8 7 ) ) do: [ :indexes |
+		#( nil #x ) do: [ :odd |
+			#( 0 1 5 ) do: [ :resumed |
+				| run |
+				run := [
+				       | receiver count answer |
+				       receiver := RunArray runs: { 2. odd. 3. 2 } values: #( #a #b #c #d ) copy.
+				       count := 0.
+				       answer := [ receiver copyReplaceFrom: indexes first to: indexes second with: (RunArray runs: #( 1 ) values: #( #e )) ]
+					                 on: Error
+					                 do: [ :error |
+						                 count := count + 1.
+						                 (count > 20 or: [ error isResumable not ])
+							                 ifTrue: [ error return: { #returned. error class name. count } ]
+							                 ifFalse: [ error resume: resumed ] ].
+				       {
+					       (self snapshot: answer).
+					       (self snapshot: receiver).
+					       count } ].
+				self assert: run value sameAs: (self pharo: run) ] ] ]
 ]
