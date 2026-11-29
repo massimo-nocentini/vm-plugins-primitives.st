@@ -14,8 +14,9 @@ Class {
 	#superclass : 'Object',
 	#classVars : [
 		'AllBytes',
-		'SeparatorMaps',
-		'SplitsByMap'
+		'FailedArray',
+		'MapMinimum',
+		'SeparatorMaps'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Strings-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Strings-Support'
@@ -107,11 +108,13 @@ VMPrimitiveStringOverrides class >> chunksOf: aString byBytes: delimiters [
 
 { #category : 'splitting' }
 VMPrimitiveStringOverrides class >> chunksOf: aString byBytes: delimiters size: chunkSize [
-	"The pieces of aString (exactly a ByteString or a ByteSymbol) between the bytes of delimiters (an object of bytes), as primSplitBytesBy:inclusive: answers them with false, for one part of aString after another: each part has at least chunkSize characters and ends at a delimiter (found by primitiveFindFirstInString) or at the end of aString, so that no piece crosses two parts. Nil when the primitive fails on a part: Pharo's code then answers for the whole of aString"
+	"The pieces of aString (exactly a ByteString or a ByteSymbol) between the bytes of delimiters (an object of bytes), as primSplitBytesBy:inclusive: answers them with false, for one part of aString after another: each part has at least chunkSize characters and ends at a delimiter (found by primitiveFindFirstInString) or at the end of aString, so that no piece crosses two parts. Nil when the primitive fails on a part, or when the last character of a copied part is no longer a delimiter: the override then answers for the whole of aString by String>>#substringsByIncludes:.
+	Another process may change aString or delimiters meanwhile. delimiters is copied once (one primitive), and that copy gives the map and every call of the primitive; each part is copied by one primitive (copyFrom:to:) and split as copied, so its pieces are those of aString at that moment; a part is kept only when its last character, as copied, is a delimiter, so that no piece of the answer runs from one part into the next. The answer is then the one of Pharo's code reading the characters of each part at the moment of its copy, the parts in order"
 
-	| map size pieces start stop part |
+	| bytes map size pieces start stop part |
+	bytes := delimiters copy.
 	map := ByteArray new: 256.
-	1 to: delimiters size do: [ :index | map at: (delimiters basicAt: index) + 1 put: 1 ].
+	1 to: bytes size do: [ :index | map at: (bytes basicAt: index) + 1 put: 1 ].
 	size := aString size.
 	pieces := (Array new: size // 64 + 10) writeStream.
 	start := 1.
@@ -125,7 +128,8 @@ VMPrimitiveStringOverrides class >> chunksOf: aString byBytes: delimiters size: 
 		part := (start = 1 and: [ stop = size ])
 			        ifTrue: [ aString ]
 			        ifFalse: [ aString copyFrom: start to: stop ].
-		pieces nextPutAll: ((part primSplitBytesBy: delimiters inclusive: false) ifNil: [ ^ nil ]).
+		(stop < size and: [ (map at: (part basicAt: part size) + 1) = 0 ]) ifTrue: [ ^ nil ].
+		pieces nextPutAll: ((part primSplitBytesBy: bytes inclusive: false) ifNil: [ ^ nil ]).
 		start := stop + 1 ].
 	^ pieces contents
 ]
@@ -134,7 +138,8 @@ VMPrimitiveStringOverrides class >> chunksOf: aString byBytes: delimiters size: 
 VMPrimitiveStringOverrides class >> clearMaps [
 	"Empty the slots of the CharacterSets (#bytesOf:map:): at each start of the image, before each save, and when hidden: is sent"
 
-	SeparatorMaps := Array new: 16
+	SeparatorMaps := Array new: 16.
+	FailedArray := nil
 ]
 
 { #category : 'plugins' }
@@ -148,19 +153,17 @@ VMPrimitiveStringOverrides class >> hasStrtok [
 VMPrimitiveStringOverrides class >> hidden: aBoolean [
 	"true: String>>#substrings: runs Pharo's code (VMPrimitiveStringOverridesMinimum nil); false: it takes the UtilsPlugin when the VM has one, with the smallest sizes of this VM (minimumsOfThisVM). Sent by VMPrimitiveOverrides class>>#hidden:, by my initialize and at each start of the image. The slots of the CharacterSets are emptied"
 
-	| minimums |
-	SplitsByMap := Smalltalk vm isRunningCogit not.
 	self clearMaps.
-	minimums := (aBoolean ~~ true and: [ self hasStrtok ])
-		            ifTrue: [ self minimumsOfThisVM ]
-		            ifFalse: [ #( nil nil ) ].
-	self minimums: minimums
+	self minimums: ((aBoolean ~~ true and: [ self hasStrtok ])
+			 ifTrue: [ self minimumsOfThisVM ]
+			 ifFalse: [ #( nil nil nil ) ])
 ]
 
 { #category : 'switch' }
 VMPrimitiveStringOverrides class >> minimums: anArray [
-	"Set the global variables that String>>#substrings: reads: VMPrimitiveStringOverridesSetMinimum first (nil: no CharacterSet but CSSeparators), so that the override never reads it unset"
+	"Set the smallest sizes, in the form that minimums answers: MapMinimum and the global variable VMPrimitiveStringOverridesSetMinimum first, so that the override never reads them unset, VMPrimitiveStringOverridesMinimum (the switch) last"
 
+	MapMinimum := anArray at: 3.
 	Smalltalk globals at: #VMPrimitiveStringOverridesSetMinimum put: (anArray at: 2).
 	Smalltalk globals at: #VMPrimitiveStringOverridesMinimum put: (anArray at: 1)
 ]
@@ -175,20 +178,21 @@ VMPrimitiveStringOverrides class >> initialize [
 
 { #category : 'switch' }
 VMPrimitiveStringOverrides class >> minimums [
-	"The switch that String>>#substrings: reads, without a message: nil when the global variable VMPrimitiveStringOverridesMinimum is nil and it runs Pharo's code; else { the smallest size of a receiver that it splits by CSSeparators (the set of #substrings), the value of that variable. the smallest size for the other CharacterSets, the value of VMPrimitiveStringOverridesSetMinimum, nil for none }"
+	"The switch that String>>#substrings: reads, without a message: nil when the global variable VMPrimitiveStringOverridesMinimum is nil and it runs Pharo's code; else { the smallest size of a receiver that it splits by CSSeparators (the set of #substrings) with the UtilsPlugin, the value of that variable. the smallest size for the other CharacterSets, the value of VMPrimitiveStringOverridesSetMinimum, nil for none. the smallest size for which a set without kept bytes is split by String>>#substringsByMap:, MapMinimum, nil for none }; smaller receivers are split by String>>#substringsByIncludes:"
 
 	^ (Smalltalk globals at: #VMPrimitiveStringOverridesMinimum ifAbsent: [ nil ]) ifNotNil: [ :minimum | {
 			  minimum.
-			  (Smalltalk globals at: #VMPrimitiveStringOverridesSetMinimum) } ]
+			  (Smalltalk globals at: #VMPrimitiveStringOverridesSetMinimum).
+			  MapMinimum } ]
 ]
 
 { #category : 'switch' }
 VMPrimitiveStringOverrides class >> minimumsOfThisVM [
-	"On Cog: 4 for CSSeparators, whose bytes are kept after its second call: below, the look at its slot (0.05 us) and the call of the primitive (0.13 us) cost more than Pharo's loop (0.18 to 0.23 us for 3 characters, 1.07 to 1.19 times its time; 1.0 to 1.09 times for 4 characters, 0.92 to 1.0 for 5); no other CharacterSet (nil): a set without kept bytes would cost 0.06 to 0.09 us on top of Pharo's code, 1.1 to 1.6 times its time on strings of 1 to 32 characters (substringsByMap: is slower still on Cog: primitiveFindFirstInString costs 0.04 us a call). On the interpreter: 2 for CSSeparators (for 1 character the primitive is as fast as Pharo's loop), 4 for the other sets: below, a set without kept bytes, split by substringsByMap:, takes 1.2 to 1.4 times Pharo's time, more than the comparisons that lead to Pharo's code (1.1 times); from 4 on 0.8 to 1.14 times, from 8 on 0.5 to 0.97 times, and 0.3 to 0.7 times with kept bytes"
+	"MEASURE"
 
 	^ Smalltalk vm isRunningCogit
-		  ifTrue: [ #( 4 nil ) ]
-		  ifFalse: [ #( 2 4 ) ]
+		  ifTrue: [ #( 6 nil nil ) ]
+		  ifFalse: [ #( 3 8 8 ) ]
 ]
 
 { #category : 'system startup' }
@@ -198,12 +202,6 @@ VMPrimitiveStringOverrides class >> shutDown: quitting [
 	self clearMaps
 ]
 
-{ #category : 'switch' }
-VMPrimitiveStringOverrides class >> splitsByMap [
-	"Whether a CharacterSet without kept bytes is split by String>>#substringsByMap: (on the interpreter), or by Pharo's code (on Cog)"
-
-	^ SplitsByMap == true
-]
 
 { #category : 'system startup' }
 VMPrimitiveStringOverrides class >> startUp: resuming [
@@ -214,22 +212,29 @@ VMPrimitiveStringOverrides class >> startUp: resuming [
 
 { #category : 'splitting' }
 VMPrimitiveStringOverrides class >> substringsOf: aString byArray: anArray [
-	"What String>>#substrings: answers for aString, exactly a ByteString or a ByteSymbol and not empty, and anArray, exactly an Array, or nil when Pharo's code must answer: an element that is not a Character below 256, a failed primitive"
+	"What String>>#substrings: answers for aString, exactly a ByteString or a ByteSymbol and not empty, and anArray, exactly an Array, or nil when the override must answer by String>>#substringsByIncludes:: an element that is not a Character below 256, a failed primitive. The last Array that had such an element (FailedArray) answers nil at once, without its elements being read again: substringsByIncludes: answers for any Array, so this choice only saves the walk of bytesOfCharacters: for a literal Array sent again (0.03 to 0.06 us on Cog, 0.1 to 0.3 us on the interpreter)"
 
-	^ (self bytesOfCharacters: anArray) ifNotNil: [ :bytes | self substringsOf: aString byBytes: bytes ]
+	| bytes |
+	anArray == FailedArray ifTrue: [ ^ nil ].
+	bytes := self bytesOfCharacters: anArray.
+	bytes ifNil: [
+		FailedArray := anArray.
+		^ nil ].
+	^ self substringsOf: aString byBytes: bytes
 ]
 
 { #category : 'splitting' }
 VMPrimitiveStringOverrides class >> substringsOf: aString byCharacterSet: aCharacterSet [
-	"What String>>#substrings: answers for aString, exactly a ByteString or a ByteSymbol and not empty, and aCharacterSet, exactly a CharacterSet, or nil when Pharo's code must answer: a map that is not a ByteArray of 256, a set without kept bytes on Cog, a failed primitive. A set without kept bytes is split by substringsByMap: on the interpreter"
+	"What String>>#substrings: answers for aString, exactly a ByteString or a ByteSymbol and not empty, and aCharacterSet, exactly a CharacterSet, or nil when the override must answer by String>>#substringsByIncludes:: a map that is not a ByteArray of 256, a set without kept bytes on an aString shorter than MapMinimum (nil: any), a failed primitive. A set without kept bytes on a longer aString is split by substringsByMap:"
 
 	| map |
 	map := aCharacterSet byteArrayMap.
 	(map class == ByteArray and: [ map size = 256 ]) ifFalse: [ ^ nil ].
 	(self bytesOf: aCharacterSet map: map) ifNotNil: [ :bytes | ^ self substringsOf: aString byBytes: bytes ].
-	^ SplitsByMap == true
-		  ifTrue: [ aString substringsByMap: map ]
-		  ifFalse: [ nil ]
+	^ MapMinimum ifNotNil: [ :least |
+		  aString size >= least
+			  ifTrue: [ aString substringsByMap: map ]
+			  ifFalse: [ nil ] ]
 ]
 
 { #category : 'splitting' }
