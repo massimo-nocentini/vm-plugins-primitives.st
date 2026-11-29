@@ -475,6 +475,7 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasGcd isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasSHA256 isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasLookup isKindOf: Boolean).
+	self assert: (VMPrimitiveOverrides hasStrtok isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF or: [ VMPrimitiveOverrides usesSHA256 ] ] ])
 ]
 
@@ -488,7 +489,7 @@ VMPrimitiveOverridesTest >> testPluginsCachedByAnOlderPackage [
 	fresh := VMPrimitiveOverrides plugins copy.
 	[
 	#( #( #sha256 #hasSHA256 ) #( #floatPrinting #hasFloatPrinting ) #( #numberParsing #hasNumberParsing ) #( #printing #hasPrinting )
-	   #( #SimdUTFPlugin #hasSimdUTF ) #( #TimSortPlugin #hasTimSort ) #( #gcd #hasGcd ) #( #lookup #hasLookup ) ) do: [ :each |
+	   #( #SimdUTFPlugin #hasSimdUTF ) #( #TimSortPlugin #hasTimSort ) #( #gcd #hasGcd ) #( #lookup #hasLookup ) #( #strtok #hasStrtok ) ) do: [ :each |
 		pool at: #Plugins put: (fresh copy removeKey: each first; yourself).
 		pool at: #HasSHA256 put: nil.
 		pool at: #PluginsSession put: Smalltalk session.

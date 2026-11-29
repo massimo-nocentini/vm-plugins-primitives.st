@@ -1,5 +1,5 @@
 "
-I check the override of `String>>#substrings:` (also behind `#substrings`): for every receiver and separators of mine the answer is what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`: the same class of the answer (an Array), the same pieces, each of the same class and new (not the receiver itself), or the same class of error. My receivers: ByteStrings and ByteSymbols, random ones of 0 to 40 characters drawn from separators, letters, NUL, DEL and characters from 128 to 255, and WideStrings and WideSymbols, which Pharo's code answers. My separators: ByteStrings (empty, repeated characters, NUL, characters above 127), ByteSymbols, CharacterSets (`CSSeparators`, made from strings, empty, all 256), and those that only Pharo's code answers: WideStrings, WideCharacterSets, Arrays and Sets of Characters, Intervals, ByteArrays (whose `includes:` of a Character is false), a single Character (`includes:` not understood), nil. `testCharacterSetChanged` checks that a CharacterSet changed between two calls is read again. Without the UtilsPlugin the override runs Pharo's code, and the test of the fast path skips.
+I check the override of `String>>#substrings:` (also behind `#substrings`): for every receiver and separators of mine the answer is what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`: the same class of the answer (an Array), the same pieces, each of the same class and new (not the receiver itself), or the same class of error. My receivers: ByteStrings and ByteSymbols, random ones of 0 to 40 characters drawn from separators, letters, NUL, DEL and characters from 128 to 255, and those that Pharo's code answers: WideStrings, WideSymbols and instances of a subclass of ByteString (`VMPrimitiveOverridesByteString`, whose pieces are of its class). My separators: ByteStrings (empty, repeated characters, NUL, characters above 127), ByteSymbols, CharacterSets (`CSSeparators`, made from strings, empty, all 256), and those that only Pharo's code answers: WideStrings, WideCharacterSets, a subclass of CharacterSet (`VMPrimitiveOverridesCharacterSet`, whose `includes:` is not its map), Arrays and Sets of Characters, Intervals, ByteArrays (whose `includes:` of a Character is false), a single Character (`includes:` not understood), nil. `testCharacterSetChanged` checks that a CharacterSet changed between two calls is read again. Without the UtilsPlugin the override runs Pharo's code (`VMPrimitiveOverrides usesStrtok` is false), and the test of the fast path skips.
 "
 Class {
 	#name : 'VMPrimitiveOverridesSubstringsTest',
@@ -74,7 +74,7 @@ VMPrimitiveOverridesSubstringsTest >> randomStringOf: size [
 
 { #category : 'data' }
 VMPrimitiveOverridesSubstringsTest >> receivers [
-	"ByteStrings and ByteSymbols, random and of the edge cases, and WideStrings and WideSymbols"
+	"ByteStrings and ByteSymbols, random and of the edge cases, instances of a subclass of ByteString, and WideStrings and WideSymbols"
 
 	| strings |
 	strings := OrderedCollection new.
@@ -85,7 +85,7 @@ VMPrimitiveOverridesSubstringsTest >> receivers [
 	strings add: (String new: 1000 withAll: $a).
 	strings add: ((String new: 1000 withAll: $a) , ',' , (String new: 1000 withAll: $b)).
 	0 to: 40 do: [ :size | 3 timesRepeat: [ strings add: (self randomStringOf: size) ] ].
-	^ strings , (strings collect: [ :each | each asSymbol ]) , {
+	^ strings , (strings collect: [ :each | each asSymbol ]) , ((strings first: 20) collect: [ :each | VMPrimitiveOverridesByteString withAll: each ]) , {
 		  'a,b' asWideString.
 		  (WideString with: $a with: (Character value: 300) with: $, with: $b).
 		  (WideString with: (Character value: 16r1F600) with: $  with: $x) asSymbol }
@@ -130,6 +130,7 @@ VMPrimitiveOverridesSubstringsTest >> separatorsOfPharo [
 		  { $,. 44 }.
 		  (Set withAll: ', ').
 		  ($a to: $c).
+		  (VMPrimitiveOverridesCharacterSet newFrom: ', ').
 		  #[ 44 32 ].
 		  $,.
 		  nil }
@@ -170,19 +171,19 @@ VMPrimitiveOverridesSubstringsTest >> testCharacterSetChanged [
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testFastPath [
-	"With the UtilsPlugin the override answers by the primitive exactly for the receivers and separators it takes"
+	"With the UtilsPlugin the override answers by the primitive, unless hidden: with hidden: true Pharo's code runs, and does not read a CharacterSet into the cache of bytesOfCharacterSet:"
 
 	| set |
-	('' primSplitBytesBy: '' inclusive: false) ifNil: [ ^ self skip: 'The VM has no UtilsPlugin' ].
-	self assert: ('a,b' substringsBySeparatorBytes: ',') equals: #( 'a' 'b' ).
-	self assert: (#'a,b' substringsBySeparatorBytes: #',') equals: #( 'a' 'b' ).
-	self assert: ('a b' substringsBySeparatorBytes: CharacterSet separators) equals: #( 'a' 'b' ).
-	self assert: ('a b' substringsBySeparatorBytes: (String classPool at: #CSSeparators)) equals: #( 'a' 'b' ).
-	self assert: ('' substringsBySeparatorBytes: ',') equals: #(  ).
-	self separatorsOfPharo do: [ :each |
-		self assert: ('a,b' substringsBySeparatorBytes: each) isNil ].
-	self assert: ('a,b' asWideString substringsBySeparatorBytes: ',') isNil.
-	"with hidden: true Pharo's code runs: it does not read the set into the cache of bytesOfCharacterSet:"
+	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
+	self assert: VMPrimitiveOverrides usesStrtok.
+	self deny: (self pharo: [ VMPrimitiveOverrides usesStrtok ]).
+	self assert: VMPrimitiveOverrides usesStrtok.
+	self assert: ('a,b' primSplitBytesBy: ',' inclusive: false) equals: #( 'a' 'b' ).
+	self assert: (#'a,b' primSplitBytesBy: #',' inclusive: false) equals: #( 'a' 'b' ).
+	self assert: ('a b' substringsByCharacterSet: CharacterSet separators) equals: #( 'a' 'b' ).
+	self assert: ('a b' substringsByCharacterSet: (String classPool at: #CSSeparators)) equals: #( 'a' 'b' ).
+	self assert: ('' primSplitBytesBy: ',' inclusive: false) equals: #(  ).
+	self assert: ('a,b' asWideString primSplitBytesBy: ',' inclusive: false) isNil.
 	set := CharacterSet newFrom: ',;'.
 	self pharo: [ self assert: ('a,b' substrings: set) equals: #( 'a' 'b' ) ].
 	self deny: ((VMPrimitiveOverrides classPool at: #SeparatorBytes) ifNotNil: [ :cache | cache first == set ] ifNil: [ false ]).

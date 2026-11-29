@@ -9,17 +9,9 @@ String >> primSplitBytesBy: delimiters inclusive: aBoolean [
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Support' }
-String >> substringsBySeparatorBytes: separators [
-	"What String>>#substrings: answers, an Array of my maximal runs of characters not in separators, copied by the UtilsPlugin when Pharo's code would answer the same: I am exactly a ByteString or a ByteSymbol (whose copyFrom:to: answers a ByteString), and separators exactly a ByteString or a ByteSymbol (whose includes: tests the characters, by indexOf:) or a CharacterSet (whose includes: of a character below 256 reads its map: VMPrimitiveOverrides class>>#bytesOfCharacterSet:). Else, or when the primitive fails, nil: Pharo's code must answer"
+String >> substringsByCharacterSet: aCharacterSet [
+	"What String>>#substrings: answers for me, exactly a ByteString or a ByteSymbol, and aCharacterSet, exactly a CharacterSet, whose includes: of a character below 256 reads its map: an Array of my maximal runs of characters not in it, copied by the UtilsPlugin from the bytes of the set (VMPrimitiveOverrides class>>#bytesOfCharacterSet:); nil when the primitive fails: Pharo's code must answer"
 
-	| class |
-	class := self class.
-	(class == ByteString or: [ class == ByteSymbol ]) ifFalse: [ ^ nil ].
-	class := separators class.
-	(class == ByteString or: [ class == ByteSymbol ]) ifTrue: [
-		^ self primSplitBytesBy: separators inclusive: false ].
-	class == CharacterSet ifTrue: [
-		^ (VMPrimitiveOverrides bytesOfCharacterSet: separators) ifNotNil: [ :bytes |
-			  self primSplitBytesBy: bytes inclusive: false ] ].
-	^ nil
+	^ (VMPrimitiveOverrides bytesOfCharacterSet: aCharacterSet) ifNotNil: [ :bytes |
+		  self primSplitBytesBy: bytes inclusive: false ]
 ]

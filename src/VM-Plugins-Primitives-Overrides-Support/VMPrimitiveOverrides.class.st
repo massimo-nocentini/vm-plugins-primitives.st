@@ -45,7 +45,8 @@ Class {
 		'LookupVerified',
 		'Plugins',
 		'PluginsSession',
-		'SeparatorBytes'
+		'SeparatorBytes',
+		'UsesStrtok'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Support'
@@ -148,7 +149,7 @@ VMPrimitiveOverrides class >> nextChunkFrom: aStream [
 
 { #category : 'splitting' }
 VMPrimitiveOverrides class >> bytesOfCharacterSet: aCharacterSet [
-	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsBySeparatorBytes: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256. The answer for the last set is kept with a copy of its map (SeparatorBytes, { the set. the copy. the bytes }), and given again while the set is the same object with the same map: a set changed since is read again"
+	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsByCharacterSet: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256. The answer for the last set is kept with a copy of its map (SeparatorBytes, { the set. the copy. the bytes }), and given again while the set is the same object with the same map: a set changed since is read again"
 
 	| map cache bytes count |
 	map := aCharacterSet byteArrayMap.
@@ -575,6 +576,13 @@ VMPrimitiveOverrides class >> hasSimdUTF [
 ]
 
 { #category : 'plugins' }
+VMPrimitiveOverrides class >> hasStrtok [
+	"Whether the VM has a UtilsPlugin, whose primitive_strtok_r every version has"
+
+	^ self plugin: #strtok
+]
+
+{ #category : 'plugins' }
 VMPrimitiveOverrides class >> hasTimSort [
 	"Whether the VM has the TimSortPlugin"
 
@@ -636,6 +644,7 @@ VMPrimitiveOverrides class >> hidden: aBoolean [
 	Hidden := aBoolean.
 	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ].
 	self updateGcd.
+	self updateStrtok.
 	self updateLookup
 ]
 
@@ -646,6 +655,7 @@ VMPrimitiveOverrides class >> initialize [
 	Base64Maps := nil.
 	PluginsSession := nil.
 	self updateGcd.
+	self updateStrtok.
 	SessionManager default registerUserClassNamed: self name.
 	SystemAnnouncer uniqueInstance unsubscribe: self.
 	SystemAnnouncer uniqueInstance when: MethodAdded , MethodModified , MethodRemoved send: #methodChanged: to: self.
@@ -664,9 +674,10 @@ VMPrimitiveOverrides class >> plugin: aSymbol [
 
 { #category : 'system startup' }
 VMPrimitiveOverrides class >> startUp: resuming [
-	"The image may start on another VM: #gcdSmallBytes again; lookupChecks and implementorsChecks follow its UtilsPlugin, and the methods they name are verified again"
+	"The image may start on another VM: #gcdSmallBytes and #usesStrtok again; lookupChecks and implementorsChecks follow its UtilsPlugin, and the methods they name are verified again"
 
 	self updateGcd.
+	self updateStrtok.
 	self verifyLookup
 ]
 
@@ -691,6 +702,7 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #gcd put: (12 primDigitGcd: 18) = 6;
 			           at: #sha256 put: (self primSHA256: (WordArray new: 8) bytes: ByteArray new from: 1 to: 0) notNil;
 			           at: #lookup put: (self primCanUnderstand: #yourself in: Object checks: self currentLookupMethods first) == true;
+			           at: #strtok put: ('' primSplitBytesBy: '' inclusive: false) notNil;
 			           yourself.
 		HasSHA256 := Plugins at: #sha256.
 		PluginsSession := Smalltalk session ].
@@ -803,6 +815,20 @@ VMPrimitiveOverrides class >> usesSHA256 [
 VMPrimitiveOverrides class >> usesSimdUTF [
 
 	^ self hidden not and: [ self hasSimdUTF ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> updateStrtok [
+	"Set #usesStrtok from the switch and the VM's plugin"
+
+	UsesStrtok := self hidden not and: [ self hasStrtok ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> usesStrtok [
+	"Sent by String>>#substrings: before its primitive, once the classes of the receiver and the separators are ones it takes: false when hidden or on a VM without a UtilsPlugin, whose failing call would make Pharo's code 5 to 20% slower. A class variable, which #updateStrtok sets at load, by hidden: and at each start of the image: a session check, as in #plugins, would cost a tenth of a short split"
+
+	^ UsesStrtok == true
 ]
 
 { #category : 'switch' }
