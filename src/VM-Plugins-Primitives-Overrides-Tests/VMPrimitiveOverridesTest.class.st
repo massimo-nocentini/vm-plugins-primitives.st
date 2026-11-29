@@ -452,7 +452,7 @@ VMPrimitiveOverridesTest >> testOverridesArePresent [
 	   #( MatrixTransform2x3 isPureTranslation ) #( FastInflateStream decompressBlock:with: ) #( 'CRC class' update:from:to:in: )
 	   #( 'Adler32 class' update:from:to:in: ) #( ZipWriteStream deflateBlock:chainLength:goodMatch: )
 	   #( DeflateStream updateHashTable:delta: ) #( ZipEncoder privateSendBlock:with:with:with: )
-	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) #( Integer gcd: ) #( String substrings: ) ) do: [ :each |
+	   #( SHA256 hashStream: ) #( SHA256 processBuffer: ) #( Integer gcd: ) ) do: [ :each |
 		| class |
 		class := Smalltalk globals at: each first asString substrings first asSymbol.
 		(each first asString endsWith: ' class') ifTrue: [ class := class class ].
@@ -475,7 +475,6 @@ VMPrimitiveOverridesTest >> testPlugins [
 	self assert: (VMPrimitiveOverrides hasGcd isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasSHA256 isKindOf: Boolean).
 	self assert: (VMPrimitiveOverrides hasLookup isKindOf: Boolean).
-	self assert: (VMPrimitiveOverrides hasStrtok isKindOf: Boolean).
 	self deny: (self pharo: [ VMPrimitiveOverrides usesTimSort or: [ VMPrimitiveOverrides usesSimdUTF or: [ VMPrimitiveOverrides usesSHA256 ] ] ])
 ]
 
@@ -489,7 +488,7 @@ VMPrimitiveOverridesTest >> testPluginsCachedByAnOlderPackage [
 	fresh := VMPrimitiveOverrides plugins copy.
 	[
 	#( #( #sha256 #hasSHA256 ) #( #floatPrinting #hasFloatPrinting ) #( #numberParsing #hasNumberParsing ) #( #printing #hasPrinting )
-	   #( #SimdUTFPlugin #hasSimdUTF ) #( #TimSortPlugin #hasTimSort ) #( #gcd #hasGcd ) #( #lookup #hasLookup ) #( #strtok #hasStrtok ) ) do: [ :each |
+	   #( #SimdUTFPlugin #hasSimdUTF ) #( #TimSortPlugin #hasTimSort ) #( #gcd #hasGcd ) #( #lookup #hasLookup ) ) do: [ :each |
 		pool at: #Plugins put: (fresh copy removeKey: each first; yourself).
 		pool at: #HasSHA256 put: nil.
 		pool at: #PluginsSession put: Smalltalk session.

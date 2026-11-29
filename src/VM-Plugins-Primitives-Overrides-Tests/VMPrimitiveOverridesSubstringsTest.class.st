@@ -1,5 +1,7 @@
 "
-I check the override of `String>>#substrings:` (also behind `#substrings`): for every receiver and separators of mine the answer is what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`: the same class of the answer (an Array), the same pieces, each of the same class and new (not the receiver itself), or the same class of error. My receivers: ByteStrings and ByteSymbols, random ones of 0 to 40 characters drawn from separators, letters, NUL, DEL and characters from 128 to 255, and those that Pharo's code answers: WideStrings, WideSymbols and instances of a subclass of ByteString (`VMPrimitiveOverridesByteString`, whose pieces are of its class). My separators: ByteStrings (empty, repeated characters, NUL, characters above 127), ByteSymbols, CharacterSets (`CSSeparators`, made from strings, empty, all 256), and those that only Pharo's code answers: WideStrings, WideCharacterSets, a subclass of CharacterSet (`VMPrimitiveOverridesCharacterSet`, whose `includes:` is not its map), Arrays and Sets of Characters, Intervals, ByteArrays (whose `includes:` of a Character is false), a single Character (`includes:` not understood), nil. The comparisons run with each smallest size of a receiver split by a CharacterSet (`VMPrimitiveOverrides strtokSetSize`, 3 on Cog and 1 on the interpreter: both on every VM). `testCharacterSetChanged` checks that a CharacterSet changed between two calls is read again, `testCharacterSetChangedByAnotherProcess` that one changed by a process of a higher priority while the override reads it neither raises an error nor leaves bytes that differ from the map kept beside them, `testKeptMaps` that 8 maps are kept, found by the identity of the set or by an equal map, the bytes read from the copy, and that a map seen for the first time lets Pharo's code answer, `testCharacterSetsSpeed` that two sets in turn and a new set per call are not slower than Pharo's code, `testEmptyReceivers` that an empty receiver answers a new empty Array. Without the UtilsPlugin the override runs Pharo's code (`VMPrimitiveOverrides usesStrtok` is false), and the test of the fast path skips.
+I check the override of `String>>#substrings:` (package `VM-Plugins-Primitives-Overrides-Strings`, also behind `#substrings`): for every receiver and separators of mine the answer is what Pharo's code answers, which the same override runs with `VMPrimitiveOverrides hidden: true`: the same class of the answer (an Array), the same pieces, each of the same class and new (not the receiver itself), or the same class of error. My receivers: ByteStrings and ByteSymbols, random ones of 0 to 40 characters drawn from separators, letters, NUL, DEL and characters from 128 to 255, and those that Pharo's code answers: WideStrings, WideSymbols and instances of a subclass of ByteString (`VMPrimitiveOverridesByteString`, whose pieces are of its class). My separators: ByteStrings (empty, repeated characters, NUL, characters above 127), ByteSymbols, CharacterSets (`CSSeparators`, made from strings, empty, all 256), Arrays of Characters below 256 (empty, repeated, NUL), and those that only Pharo's code answers: WideStrings, WideCharacterSets, a subclass of CharacterSet (`VMPrimitiveOverridesCharacterSet`, whose `includes:` is not its map), Arrays with an Integer or a Character above 255, Sets of Characters, Intervals, ByteArrays (whose `includes:` of a Character is false), a single Character (`includes:` not understood), nil.
+
+The comparisons run three ways on every VM: with the smallest size 1 for CharacterSets and Arrays (`VMPrimitiveStringOverrides minimum`), a set without kept bytes split by `substringsByMap:` and then by Pharo's code (`splitsByMap`), and with the values of the VM. `testKeptMaps` checks the slots of the CharacterSets (a set alone at its first call, its bytes read from a copy at its second, a changed map, the second slot, eviction), `testCharacterSetChanged` sets changed between calls, `testCharacterSetChangedByAnotherProcess` a set changed by a process of a higher priority while the override reads it, `testChunks` receivers longer than 65,536 characters, split in parts, `testSlotsEmptied` the slots emptied at a save, a start and by `hidden:`, `testCharacterSetsSpeed` kept and new sets against Pharo's time, `testEmptyReceivers` a new empty Array for an empty receiver, `testSwitch` the global variable that the override reads. Without the UtilsPlugin the override runs Pharo's code (`VMPrimitiveStringOverrides minimum` is nil), and the tests of the fast paths skip.
 "
 Class {
 	#name : 'VMPrimitiveOverridesSubstringsTest',
@@ -13,23 +15,46 @@ Class {
 
 { #category : 'helpers' }
 VMPrimitiveOverridesSubstringsTest >> assertSubstringsOf: strings by: separators [
-	"each of strings substrings: separators answers what Pharo's code answers, with each of #setSizes; the count of misses cleared, so that a CharacterSet is kept after its first call, even after the many sets of other calls"
+	"each of strings substrings: separators answers what Pharo's code answers, in each of #configurations, from emptied slots: the first string meets the set for the first time, the second for the second time, the others find its bytes"
 
-	| outcomes pharo |
-	outcomes := self setSizes collect: [ :size |
-		            size ifNotNil: [ VMPrimitiveOverrides classPool at: #StrtokSetSize put: size ].
-		            self clearMisses.
-		            strings collect: [ :each | self outcomeOf: each by: separators ] ].
+	| pharo |
 	pharo := self pharo: [ strings collect: [ :each | self outcomeOf: each by: separators ] ].
-	outcomes do: [ :each |
-		each with: pharo do: [ :outcome :expected | self assert: outcome equals: expected ] ]
+	self configurations do: [ :configuration |
+		| outcomes |
+		outcomes := self with: configuration do: [ strings collect: [ :each | self outcomeOf: each by: separators ] ].
+		outcomes with: pharo do: [ :outcome :expected | self assert: outcome equals: expected ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesSubstringsTest >> configurations [
+	"{ the smallest sizes for CSSeparators and the other CharacterSets. whether a set without kept bytes is split by substringsByMap: }: 1 and 1 with both, and the values of the VM; { nil } when the override runs Pharo's code"
+
+	| minimums |
+	minimums := VMPrimitiveStringOverrides minimums.
+	minimums ifNil: [ ^ #( #( nil false ) ) ].
+	^ {
+		  #( #( 1 1 ) true ).
+		  #( #( 1 1 ) false ).
+		  {
+			  minimums.
+			  VMPrimitiveStringOverrides splitsByMap } }
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesSubstringsTest >> with: configuration do: aBlock [
+	"aBlock's value with the switch and splitsByMap of configuration, from emptied slots; the values of the VM afterwards"
+
+	VMPrimitiveStringOverrides clearMaps.
+	VMPrimitiveStringOverrides minimums: (configuration first ifNil: [ #( nil nil ) ]).
+	VMPrimitiveStringOverrides classPool at: #SplitsByMap put: configuration second.
+	^ aBlock ensure: [ VMPrimitiveOverrides hidden: false ]
 ]
 
 { #category : 'running' }
 VMPrimitiveOverridesSubstringsTest >> defaultTimeLimit [
-	"The WebAssembly VM runs the comparisons of Pharo's code in about 10 s"
+	"The WebAssembly VM runs the comparisons of Pharo's code in about 15 s"
 
-	^ 60 seconds
+	^ 90 seconds
 ]
 
 { #category : 'helpers' }
@@ -53,35 +78,29 @@ VMPrimitiveOverridesSubstringsTest >> outcomeOf: aString by: separators [
 ]
 
 { #category : 'helpers' }
-VMPrimitiveOverridesSubstringsTest >> keptMaps [
-	"The entries of VMPrimitiveOverrides class>>#bytesOfCharacterSet: that are not nil, { a set. a copy of its map. nil or its bytes }"
+VMPrimitiveOverridesSubstringsTest >> slots [
 
-	^ ((VMPrimitiveOverrides classPool at: #SeparatorMaps) ifNil: [ #(  ) ]) reject: [ :each | each isNil ]
+	^ VMPrimitiveStringOverrides classPool at: #SeparatorMaps
 ]
 
 { #category : 'helpers' }
-VMPrimitiveOverridesSubstringsTest >> assertKeptMapsAgree [
-	"The bytes of each kept map are those of the copy beside them"
+VMPrimitiveOverridesSubstringsTest >> slotsOf: aCharacterSet [
+	"The first and the second slot of aCharacterSet, from its identity hash"
 
-	self keptMaps do: [ :entry |
-		(entry at: 3) ifNotNil: [ :bytes |
-			self assert: bytes equals: ((0 to: 255) select: [ :each | ((entry at: 2) at: each + 1) ~= 0 ]) asByteArray ] ]
+	| hash |
+	hash := aCharacterSet basicIdentityHash.
+	^ {
+		  ((hash bitAnd: 15) + 1).
+		  (((hash bitShift: -4) bitAnd: 15) + 1) }
 ]
 
 { #category : 'helpers' }
-VMPrimitiveOverridesSubstringsTest >> clearMisses [
-	"Clear the count of the calls of bytesOfCharacterSet: that found no map: above 8, it keeps a new map only every 16th call"
+VMPrimitiveOverridesSubstringsTest >> assertSlotsAgree [
+	"The bytes of each entry are those of the copy beside them"
 
-	VMPrimitiveOverrides classPool at: #SeparatorMisses ifPresent: [ :misses | VMPrimitiveOverrides classPool at: #SeparatorMisses put: 0 ]
-]
-
-{ #category : 'helpers' }
-VMPrimitiveOverridesSubstringsTest >> setSizes [
-	"The values of StrtokSetSize that the comparisons run with: Cog's 3 and the interpreter's 1, or nil (the value of the VM) when the override runs Pharo's code"
-
-	^ VMPrimitiveOverrides usesStrtok
-		  ifTrue: [ #( 1 3 ) ]
-		  ifFalse: [ #( nil ) ]
+	self slots do: [ :entry |
+		entry class == Array ifTrue: [
+			self assert: (entry at: 3) equals: ((0 to: 255) select: [ :each | ((entry at: 2) at: each + 1) ~= 0 ]) asByteArray ] ]
 ]
 
 { #category : 'helpers' }
@@ -89,6 +108,29 @@ VMPrimitiveOverridesSubstringsTest >> pharo: aBlock [
 
 	VMPrimitiveOverrides hidden: true.
 	^ aBlock ensure: [ VMPrimitiveOverrides hidden: false ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesSubstringsTest >> skipWithoutPlugin [
+
+	VMPrimitiveStringOverrides hasStrtok ifFalse: [ self skip: 'The VM has no UtilsPlugin' ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesSubstringsTest >> is: answer aSplitOf: pieces joinedBy: commas [
+	"Whether answer is a split of a string whose split without commas is pieces, each comma taken as a separator or not: the answer of Pharo's code whatever the set holds for each comma when includes: reads it. The commas of that string are each between two characters that are neither commas nor separators, so that each of pieces is the pieces of answer, in order, joined by commas"
+
+	| index |
+	index := 0.
+	pieces do: [ :piece |
+		| joined |
+		(index := index + 1) > answer size ifTrue: [ ^ false ].
+		joined := answer at: index.
+		[ joined size < piece size ] whileTrue: [
+			(index := index + 1) > answer size ifTrue: [ ^ false ].
+			joined := joined , commas , (answer at: index) ].
+		joined = piece ifFalse: [ ^ false ] ].
+	^ index = answer size
 ]
 
 { #category : 'data' }
@@ -128,7 +170,7 @@ VMPrimitiveOverridesSubstringsTest >> receivers [
 
 { #category : 'data' }
 VMPrimitiveOverridesSubstringsTest >> separatorsAnswered [
-	"Separators for which the UtilsPlugin answers: ByteStrings, ByteSymbols and CharacterSets"
+	"Separators for which the UtilsPlugin answers: ByteStrings, ByteSymbols, CharacterSets and Arrays of Characters below 256"
 
 	| full |
 	full := CharacterSet new.
@@ -150,7 +192,15 @@ VMPrimitiveOverridesSubstringsTest >> separatorsAnswered [
 		  (CharacterSet newFrom: ',;').
 		  (CharacterSet newFrom: (String with: (Character value: 0) with: (Character value: 200))).
 		  CharacterSet new.
-		  full }
+		  full.
+		  #( $, $  ).
+		  #( $, $, ).
+		  #(  ).
+		  { (Character value: 0) }.
+		  {
+			  (Character value: 255).
+			  (Character value: 128).
+			  Character tab } }
 ]
 
 { #category : 'data' }
@@ -161,8 +211,12 @@ VMPrimitiveOverridesSubstringsTest >> separatorsOfPharo [
 		  ',' asWideString.
 		  (WideString with: $, with: (Character value: 300)).
 		  (WideCharacterSet newFrom: ', ').
-		  #( $, $  ).
 		  { $,. 44 }.
+		  { (Character value: 300) }.
+		  {
+			  $,.
+			  (Character value: 300) }.
+		  { $,. ',' }.
 		  (Set withAll: ', ').
 		  ($a to: $c).
 		  (VMPrimitiveOverridesCharacterSet newFrom: ', ').
@@ -176,7 +230,6 @@ VMPrimitiveOverridesSubstringsTest >> setUp [
 
 	super setUp.
 	random := Random seed: 271828.
-	self clearMisses.
 	VMPrimitiveOverrides hidden: false
 ]
 
@@ -189,50 +242,147 @@ VMPrimitiveOverridesSubstringsTest >> tearDown [
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testCharacterSetChanged [
-	"A CharacterSet changed since the last call, or another one with the same characters, is read again"
+	"A CharacterSet changed since the last call, or another one with the same characters, is read again, in each configuration"
 
-	| set other |
-	set := CharacterSet newFrom: ','.
-	self assert: ('a,b;c' substrings: set) equals: #( 'a' 'b;c' ).
-	set add: $;.
-	self assert: ('a,b;c' substrings: set) equals: #( 'a' 'b' 'c' ).
-	set remove: $,.
-	self assert: ('a,b;c' substrings: set) equals: #( 'a,b' 'c' ).
-	other := CharacterSet newFrom: ';'.
-	self assert: ('a,b;c' substrings: other) equals: #( 'a,b' 'c' ).
-	other add: $b.
-	self assert: ('a,b;c' substrings: other) equals: #( 'a,' 'c' ).
-	self assert: ('a,b;c' substrings: set) equals: #( 'a,b' 'c' )
+	self configurations do: [ :configuration |
+		self with: configuration do: [
+			| set other |
+			set := CharacterSet newFrom: ','.
+			self assert: ('a,b;c' substrings: set) equals: #( 'a' 'b;c' ).
+			self assert: ('a,b;c' substrings: set) equals: #( 'a' 'b;c' ).
+			set add: $;.
+			self assert: ('a,b;c' substrings: set) equals: #( 'a' 'b' 'c' ).
+			self assert: ('a,b;c' substrings: set) equals: #( 'a' 'b' 'c' ).
+			set remove: $,.
+			self assert: ('a,b;c' substrings: set) equals: #( 'a,b' 'c' ).
+			other := CharacterSet newFrom: ';'.
+			self assert: ('a,b;c' substrings: other) equals: #( 'a,b' 'c' ).
+			other add: $b.
+			self assert: ('a,b;c' substrings: other) equals: #( 'a,' 'c' ).
+			self assert: ('a,b;c' substrings: other) equals: #( 'a,' 'c' ).
+			self assert: ('a,b;c' substrings: set) equals: #( 'a,b' 'c' ).
+			self assertSlotsAgree ] ]
 ]
 
 { #category : 'tests' }
-VMPrimitiveOverridesSubstringsTest >> testFastPath [
-	"With the UtilsPlugin the override answers by the primitive, unless hidden: with hidden: true Pharo's code runs, and does not read a CharacterSet into the cache of bytesOfCharacterSet:"
+VMPrimitiveOverridesSubstringsTest >> testCharacterSetChangedByAnotherProcess [
+	"A process of a higher priority adds and removes $, in a set every millisecond, while this one splits a string by it, after a split by another set: no error, each answer one that Pharo's code can give (each comma of the string taken as a separator or not: Pharo's code reads the set once for each character, and gives such mixed answers itself, about 50 in 400 ms), the kept bytes agree with the copies kept beside them, and once the changes stop the answer is Pharo's"
 
-	| set |
-	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
-	self assert: VMPrimitiveOverrides usesStrtok.
-	self deny: (self pharo: [ VMPrimitiveOverrides usesStrtok ]).
-	self assert: VMPrimitiveOverrides usesStrtok.
-	self assert: ('a,b' primSplitBytesBy: ',' inclusive: false) equals: #( 'a' 'b' ).
-	self assert: (#'a,b' primSplitBytesBy: #',' inclusive: false) equals: #( 'a' 'b' ).
-	"the first call with a map not kept keeps it, the next one finds it"
-	{ CharacterSet separators. (String classPool at: #CSSeparators) } do: [ :each |
-		VMPrimitiveOverrides bytesOfCharacterSet: each.
-		self assert: ('a b' substringsByCharacterSet: each) equals: #( 'a' 'b' ) ].
-	self assert: ('' primSplitBytesBy: ',' inclusive: false) equals: #(  ).
-	self assert: ('a,b' asWideString primSplitBytesBy: ',' inclusive: false) isNil.
-	self assert: VMPrimitiveOverrides strtokSetSize equals: (Smalltalk vm isRunningCogit ifTrue: [ 3 ] ifFalse: [ 1 ]).
-	self assert: (self pharo: [ VMPrimitiveOverrides strtokSetSize ]) equals: SmallInteger maxVal.
-	"no kept map: another set with the same characters would answer for this one"
-	VMPrimitiveOverrides classPool at: #SeparatorMaps put: nil.
-	set := CharacterSet newFrom: ',;'.
-	self pharo: [ self assert: ('a,b' substrings: set) equals: #( 'a' 'b' ) ].
-	self deny: (self keptMaps anySatisfy: [ :entry | entry first == set ]).
-	self assert: ('a,b' substrings: set) equals: #( 'a' 'b' ).
-	self assert: (self keptMaps anySatisfy: [ :entry | entry first == set ]).
-	self assert: ('a,b' substrings: set) equals: #( 'a' 'b' ).
-	self assert: ('a,b' substringsByCharacterSet: set) equals: #( 'a' 'b' )
+	| x y string stop toggler errors deadline count pieces |
+	self skipWithoutPlugin.
+	x := CharacterSet newFrom: ' ;'.
+	y := CharacterSet newFrom: ' '.
+	string := 'alpha beta,gamma;delta epsilon,zeta;eta' , (String with: (Character value: 0)) , 'nul,theta'.
+	pieces := self pharo: [ string substrings: (CharacterSet newFrom: ' ;') ].
+	self assert: pieces size equals: 5.
+	self configurations do: [ :configuration |
+		self with: configuration do: [
+			stop := false.
+			errors := OrderedCollection new.
+			toggler := [
+			           [ stop ] whileFalse: [
+				           (x includes: $,)
+					           ifTrue: [ x remove: $, ]
+					           ifFalse: [ x add: $, ].
+				           (Delay forMilliseconds: 1) wait ] ] forkAt: Processor userInterruptPriority.
+			deadline := Time millisecondClockValue + 150.
+			count := 0.
+			[
+			[ Time millisecondClockValue < deadline ] whileTrue: [
+				string substrings: y.
+				[
+				| answer |
+				answer := string substrings: x.
+				(self is: answer aSplitOf: pieces joinedBy: ',') ifFalse: [ errors add: answer ] ]
+					on: Error
+					do: [ :error | errors add: error class ].
+				(count := count + 1) \\ 16 = 0 ifTrue: [ self assertSlotsAgree ] ] ] ensure: [ stop := true ].
+			"the toggler ends at its next wake-up: wait for it (up to 5 s, the WebAssembly VM's delays can be late) before the answers that need the set unchanged"
+			deadline := Time millisecondClockValue + 5000.
+			[ toggler isTerminated or: [ Time millisecondClockValue > deadline ] ] whileFalse: [ (Delay forMilliseconds: 5) wait ].
+			self assert: toggler isTerminated.
+			self assert: errors asArray equals: #(  ).
+			self assertSlotsAgree.
+			3 timesRepeat: [ self assert: (string substrings: x) equals: (self pharo: [ string substrings: x ]) ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSubstringsTest >> testCharacterSetsSpeed [
+	"On lines of 20 to 30 characters (the fastest of 7 rounds of 2000 calls each way): #substrings (CSSeparators, kept) is faster than Pharo's code; two and six other sets in turn (kept on the interpreter, Pharo's code on Cog) are not slower, within 5% on Cog; twenty sets in turn sharing the 16 slots, a new set per call with the same map (as CharacterSet class>>#separators answers) and one with a map of its own (not kept: substringsByMap: on the interpreter, Pharo's code on Cog) take at most 1.1 times Pharo's time. With 8 kept maps scanned in turn and equal maps looked for, a new map per call took 1.8 to 2 times Pharo's time"
+
+	| lines a b six twenty fresh unique time kept |
+	self skipWithoutPlugin.
+	lines := (1 to: 2000) collect: [ :each | 'the ' , each printString , ' quick,brown fox' ].
+	a := CharacterSet newFrom: ' ,'.
+	b := CharacterSet newFrom: ' ;'.
+	six := (1 to: 6) collect: [ :each | CharacterSet newFrom: (String with: $  with: (', ;:./' at: each)) ].
+	twenty := (1 to: 20) collect: [ :each | CharacterSet newFrom: (String with: $  with: (Character value: 33 + each)) ].
+	fresh := (1 to: 2000) collect: [ :each | CharacterSet separators ].
+	unique := (1 to: 2000) collect: [ :each | CharacterSet newFrom: (String with: $  with: (Character value: each \\ 200 + 40) with: (Character value: each // 200 + 40)) ].
+	kept := Smalltalk vm isRunningCogit
+		        ifTrue: [ 1.05 ]
+		        ifFalse: [ 1 ].
+	time := [ :block |
+	        | best |
+	        best := SmallInteger maxVal.
+	        7 timesRepeat: [
+		        | t |
+		        t := Time microsecondClockValue.
+		        block value.
+		        best := best min: Time microsecondClockValue - t ].
+	        best ].
+	{
+		(0.9 -> [ lines do: [ :line | line substrings ] ]).
+		(kept -> [ lines doWithIndex: [ :line :index | line substrings: (index odd ifTrue: [ a ] ifFalse: [ b ]) ] ]).
+		(kept -> [ lines doWithIndex: [ :line :index | line substrings: (six at: index \\ 6 + 1) ] ]).
+		(1.1 -> [ lines doWithIndex: [ :line :index | line substrings: (twenty at: index \\ 20 + 1) ] ]).
+		(1.1 -> [ lines with: fresh do: [ :line :set | line substrings: set ] ]).
+		(1.1 -> [ lines with: unique do: [ :line :set | line substrings: set ] ]) } do: [ :each |
+		| override pharo |
+		each value value.
+		override := time value: each value.
+		pharo := self pharo: [ time value: each value ].
+		self assert: override <= (pharo * each key) description: [ 'override ' , override printString , ' us, Pharo ' , pharo printString , ' us, at most ' , each key printString , ' times' ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSubstringsTest >> testChunks [
+	"A receiver longer than the chunk size is split in parts that end at a separator, with the answer of one call of the primitive: for every part size from 1 to 9 on random strings, and for the override, on receivers around 65,536 characters and of 200,000, with Pharo's answer (a set's second call reads its kept bytes)"
+
+	| pharo |
+	self skipWithoutPlugin.
+	200 timesRepeat: [
+		| string delimiters whole |
+		string := self randomStringOf: (random nextInteger: 60) - 1.
+		delimiters := self randomStringOf: (random nextInteger: 4) - 1.
+		whole := string primSplitBytesBy: delimiters inclusive: false.
+		1 to: 9 do: [ :size | self assert: (VMPrimitiveStringOverrides chunksOf: string byBytes: delimiters size: size) equals: whole ].
+		self assert: (VMPrimitiveStringOverrides chunksOf: string asSymbol byBytes: delimiters size: 3) equals: (string asSymbol primSplitBytesBy: delimiters inclusive: false) ].
+	self assert: (VMPrimitiveStringOverrides chunksOf: 'abc' byBytes: '' size: 1) equals: #( 'abc' ).
+	self assert: (VMPrimitiveStringOverrides chunksOf: 'abc' byBytes: 'abc' size: 1) equals: #(  ).
+	{
+		(String new: 65536 withAll: $a).
+		((String new: 65535 withAll: $a) , ',b').
+		((String new: 65536 withAll: $a) , ',b').
+		((String new: 65537 withAll: $a) , ',b').
+		(String new: 100000 withAll: $,).
+		((String new: 200000 withAll: $a) copyReplaceAll: 'aaaaaaa' with: 'aaa,a a').
+		(String new: 200000 streamContents: [ :stream | 200000 timesRepeat: [ stream nextPut: (', ab' at: (random nextInteger: 4)) ] ]) } do: [ :string |
+		| set |
+		set := CharacterSet newFrom: ', '.
+		pharo := self pharo: [ {
+				         (string substrings: ',').
+				         (string substrings: ', ').
+				         (string substrings: set).
+				         (string substrings: #( $, )) } ].
+		self configurations do: [ :configuration |
+			self with: configuration do: [
+				2 timesRepeat: [
+					self assert: {
+							(string substrings: ',').
+							(string substrings: ', ').
+							(string substrings: set).
+							(string substrings: #( $, )) } equals: pharo ] ] ] ]
 ]
 
 { #category : 'tests' }
@@ -244,7 +394,7 @@ VMPrimitiveOverridesSubstringsTest >> testEmptyReceivers [
 	#( true false ) do: [ :hidden |
 		VMPrimitiveOverrides hidden: hidden.
 		{ ''. #''. (VMPrimitiveOverridesByteString new: 0). '' asWideString } do: [ :each |
-			{ ','. #','. (String classPool at: #CSSeparators). (CharacterSet newFrom: ',;'). #( $, ). nil } do: [ :separators |
+			{ ','. #','. (String classPool at: #CSSeparators). (CharacterSet newFrom: ',;'). #( $, ). (Set with: $,). nil } do: [ :separators |
 				| answer |
 				answer := each substrings: separators.
 				self assert: answer class identicalTo: Array.
@@ -256,166 +406,96 @@ VMPrimitiveOverridesSubstringsTest >> testEmptyReceivers [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesSubstringsTest >> testFastPath [
+	"With the UtilsPlugin the switch is the smallest size of this VM, unless hidden; the primitive answers"
+
+	self skipWithoutPlugin.
+	self assert: VMPrimitiveStringOverrides minimums equals: VMPrimitiveStringOverrides minimumsOfThisVM.
+	self assert: VMPrimitiveStringOverrides minimumsOfThisVM equals: (Smalltalk vm isRunningCogit
+			 ifTrue: [ #( 4 nil ) ]
+			 ifFalse: [ #( 2 4 ) ]).
+	self assert: VMPrimitiveStringOverrides splitsByMap equals: Smalltalk vm isRunningCogit not.
+	self assert: (self pharo: [ VMPrimitiveStringOverrides minimums ]) isNil.
+	self assert: VMPrimitiveStringOverrides minimums equals: VMPrimitiveStringOverrides minimumsOfThisVM.
+	self assert: ('a,b' primSplitBytesBy: ',' inclusive: false) equals: #( 'a' 'b' ).
+	self assert: (#'a,b' primSplitBytesBy: #',' inclusive: false) equals: #( 'a' 'b' ).
+	self assert: ('' primSplitBytesBy: ',' inclusive: false) equals: #(  ).
+	self assert: ('a,b' asWideString primSplitBytesBy: ',' inclusive: false) isNil.
+	self assert: (VMPrimitiveStringOverrides substringsOf: 'a b' byCharacterSet: (CharacterSet newFrom: ' ')) equals: (Smalltalk vm isRunningCogit
+			 ifTrue: [ nil ]
+			 ifFalse: [ #( 'a' 'b' ) ]).
+	self assert: (VMPrimitiveStringOverrides substringsOf: 'a b' byArray: #( $  )) equals: #( 'a' 'b' ).
+	self assert: (VMPrimitiveStringOverrides substringsOf: 'a b' byArray: { $ . 32 }) isNil.
+	self assert: (VMPrimitiveStringOverrides bytesOfCharacters: { $a. (Character value: 0). $a }) equals: (String with: $a with: (Character value: 0) with: $a).
+	self assert: (VMPrimitiveStringOverrides bytesOfCharacters: { (Character value: 256) }) isNil.
+	self assert: (VMPrimitiveStringOverrides bytesOfMap: (CharacterSet newFrom: ', ') byteArrayMap) equals: #[ 32 44 ].
+	self assert: (VMPrimitiveStringOverrides bytesOfMap: (ByteArray new: 256 withAll: 1)) equals: (0 to: 255) asByteArray.
+	self assert: (VMPrimitiveStringOverrides bytesOfMap: (ByteArray new: 256)) equals: #[  ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testKeptMaps [
-	"bytesOfCharacterSet: answers nil for a map seen for the first time (Pharo's code answers), then the bytes of the copy kept with it: for the same set, and for another set with an equal map; it keeps 8 maps, and two sets in turn keep their bytes; the bytes are read from the kept copy, not from the set"
+	"A set's first call leaves it alone in its first slot and answers nil; its second copies its map and reads the bytes from the copy; then the bytes are found as long as the map equals the copy; a changed map puts the set back alone. A new set with the same characters is a set of its own. A second set whose first slot holds kept bytes goes into its second slot; a third whose two slots hold kept bytes takes the first"
 
-	| a b fresh first sets copy expected kept misses other |
-	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
+	| a map first entry fresh sets one two three |
+	self skipWithoutPlugin.
+	VMPrimitiveStringOverrides clearMaps.
 	a := CharacterSet newFrom: ',;'.
-	b := CharacterSet newFrom: ' ='.
-	VMPrimitiveOverrides classPool at: #SeparatorMaps put: nil.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) isNil.
-	first := VMPrimitiveOverrides bytesOfCharacterSet: a.
+	map := a byteArrayMap.
+	self assert: (VMPrimitiveStringOverrides bytesOf: a map: map) isNil.
+	self assert: (self slots at: (self slotsOf: a) first) identicalTo: a.
+	first := VMPrimitiveStringOverrides bytesOf: a map: map.
 	self assert: first equals: #[ 44 59 ].
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: b) isNil.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: b) equals: #[ 32 61 ].
-	"in turn, each keeps its bytes"
-	3 timesRepeat: [
-		self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) identicalTo: first.
-		self assert: (VMPrimitiveOverrides bytesOfCharacterSet: b) equals: #[ 32 61 ] ].
-	"a new set with the same characters finds them"
-	fresh := CharacterSet newFrom: ';,'.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: fresh) identicalTo: first.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: CharacterSet separators) isNil.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: CharacterSet separators) equals: #[ 9 10 12 13 32 ].
-	self assert: ('a b' substrings: CharacterSet separators) equals: #( 'a' 'b' ).
-	self assert: (self keptMaps select: [ :entry | entry first == a or: [ entry first == b ] ]) size equals: 2.
-	self deny: (self keptMaps anySatisfy: [ :entry | entry first == fresh ]).
-	"more sets than slots: the answers stay those of Pharo's code"
-	sets := (1 to: 10) collect: [ :each | CharacterSet with: (Character value: each + 96) ].
-	expected := sets collect: [ :each | self pharo: [ 'abcdefghij' substrings: each ] ].
-	3 timesRepeat: [
-		sets with: expected do: [ :each :pieces | self assert: ('abcdefghij' substrings: each) equals: pieces ] ].
-	self assert: self keptMaps size equals: 8.
-	self assertKeptMapsAgree.
-	"a call whose set is not kept and whose map is found nowhere counts a miss, a map found in another set's entry clears the count, the set's own entry leaves it; above 8 misses (more maps in turn than slots), only every 16th such call looks for an equal map and keeps its own, the others answer nil"
-	misses := [ VMPrimitiveOverrides classPool at: #SeparatorMisses ].
-	kept := CharacterSet newFrom: '#'.
-	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 0.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: kept) isNil.
-	self assert: misses value equals: 1.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: kept) equals: #[ 35 ].
-	self assert: misses value equals: 1.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: (CharacterSet newFrom: '#')) equals: #[ 35 ].
-	self assert: misses value equals: 0.
-	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 9.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: kept) equals: #[ 35 ].
-	self assert: misses value equals: 9.
-	fresh := CharacterSet newFrom: '#'.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: fresh) isNil.
-	self assert: misses value equals: 10.
-	self assert: ('a#b' substrings: fresh) equals: #( 'a' 'b' ).
-	self assert: misses value equals: 11.
-	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 15.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: fresh) equals: #[ 35 ].
-	self assert: misses value equals: 0.
-	other := CharacterSet newFrom: '%'.
-	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 9.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: other) isNil.
-	self deny: (self keptMaps anySatisfy: [ :entry | entry first == other ]).
-	VMPrimitiveOverrides classPool at: #SeparatorMisses put: 15.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: other) isNil.
-	self assert: (self keptMaps anySatisfy: [ :entry | entry first == other ]).
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: other) equals: #[ 37 ].
-	"the bytes come from the copy beside them"
-	copy := (CharacterSet newFrom: '.') byteArrayMap copy.
-	self assert: (VMPrimitiveOverrides bytesOf: { a. copy. nil } in: (Array new: 4) at: 1) equals: #[ 46 ].
-	"a changed set is read again, in its slot"
-	self clearMisses.
+	entry := self slots at: (self slotsOf: a) first.
+	self assert: entry class identicalTo: Array.
+	self assert: entry first identicalTo: a.
+	self deny: entry second identicalTo: map.
+	self assert: entry second equals: map.
+	self assert: entry third identicalTo: first.
+	3 timesRepeat: [ self assert: (VMPrimitiveStringOverrides bytesOf: a map: map) identicalTo: first ].
+	"a changed set"
 	a add: $..
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) isNil.
-	self assert: (VMPrimitiveOverrides bytesOfCharacterSet: a) equals: #[ 44 46 59 ].
-	self assert: (self keptMaps select: [ :entry | entry first == a ]) size equals: 1
-]
-
-{ #category : 'tests' }
-VMPrimitiveOverridesSubstringsTest >> testCharacterSetChangedByAnotherProcess [
-	"A process of a higher priority adds and removes $, in a set every millisecond, while this one splits a string by it, after a split by another set: no error, each answer one of the two of Pharo's code, the kept bytes agree with the maps kept beside them (with bytes read from the live map, a set changed between the reads gave SubscriptOutOfBounds, NUL taken as a separator, and wrong answers kept for later calls), and once the changes stop the answer is Pharo's"
-
-	| x y string stop toggler errors deadline answers count |
-	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
-	x := CharacterSet newFrom: ' ;'.
-	y := CharacterSet newFrom: ' '.
-	string := 'alpha beta,gamma;delta epsilon,zeta;eta' , (String with: (Character value: 0)) , 'nul,theta'.
-	stop := false.
-	errors := OrderedCollection new.
-	toggler := [
-	           [ stop ] whileFalse: [
-		           (x includes: $,)
-			           ifTrue: [ x remove: $, ]
-			           ifFalse: [ x add: $, ].
-		           (Delay forMilliseconds: 1) wait ] ] forkAt: Processor userInterruptPriority.
-	answers := self pharo: [ {
-			           (string substrings: (CharacterSet newFrom: ' ;')).
-			           (string substrings: (CharacterSet newFrom: ' ;,')) } ].
-	deadline := Time millisecondClockValue + 400.
-	count := 0.
-	[
-	[ Time millisecondClockValue < deadline ] whileTrue: [
-		string substrings: y.
-		[
-		| answer |
-		answer := string substrings: x.
-		(answers includes: answer) ifFalse: [ errors add: answer ] ]
-			on: Error
-			do: [ :error | errors add: error class ].
-		(count := count + 1) \\ 16 = 0 ifTrue: [ self assertKeptMapsAgree ] ] ] ensure: [ stop := true ].
-	"the toggler ends at its next wake-up: wait for it (up to 5 s, the WebAssembly VM's delays can be late) before the answers that need the set unchanged"
-	deadline := Time millisecondClockValue + 5000.
-	[ toggler isTerminated or: [ Time millisecondClockValue > deadline ] ] whileFalse: [ (Delay forMilliseconds: 5) wait ].
-	self assert: errors asArray equals: #(  ).
-	self assertKeptMapsAgree.
-	3 timesRepeat: [ self assert: (string substrings: x) equals: (self pharo: [ string substrings: x ]) ].
-	self assert: toggler isTerminated
-]
-
-{ #category : 'tests' }
-VMPrimitiveOverridesSubstringsTest >> testCharacterSetsSpeed [
-	"Two sets in turn, six sets in turn, and a new set per call (as CharacterSet class>>#separators answers), on lines of 20 to 30 characters: the override is not slower than Pharo's code (the fastest of 7 rounds of 2000 calls each way); twelve sets in turn, more than the kept maps, take at most 1.2 times Pharo's time (without the count of misses, 1.4 to 1.9 times). With one kept set it was 4 to 8 times slower: each other set was read again, 5 us on Cog; with 4 kept sets, six in turn took 1.3 to 1.5 times Pharo's time: each call copied a map and left the split to Pharo's code"
-
-	| lines a b six twelve fresh time |
-	VMPrimitiveOverrides hasStrtok ifFalse: [ ^ self skip: 'The VM has no UtilsPlugin' ].
-	lines := (1 to: 2000) collect: [ :each | 'the ' , each printString , ' quick,brown fox' ].
-	a := CharacterSet newFrom: ' ,'.
-	b := CharacterSet newFrom: ' ;'.
-	six := (1 to: 6) collect: [ :each | CharacterSet newFrom: (String with: $  with: (', ;:./' at: each)) ].
-	twelve := (1 to: 12) collect: [ :each | CharacterSet newFrom: (String with: $  with: (', ;:./-+*=_|' at: each)) ].
-	fresh := (1 to: 2000) collect: [ :each | CharacterSet separators ].
-	time := [ :block |
-	        | best |
-	        best := SmallInteger maxVal.
-	        7 timesRepeat: [
-		        | t |
-		        t := Time microsecondClockValue.
-		        block value.
-		        best := best min: Time microsecondClockValue - t ].
-	        best ].
-	{
-		[ lines doWithIndex: [ :line :index | line substrings: (index odd ifTrue: [ a ] ifFalse: [ b ]) ] ].
-		[ lines doWithIndex: [ :line :index | line substrings: (six at: index \\ 6 + 1) ] ].
-		[ lines with: fresh do: [ :line :set | line substrings: set ] ] } do: [ :block |
-		| override pharo |
-		block value.
-		override := time value: block.
-		pharo := self pharo: [ time value: block ].
-		self assert: override <= pharo description: [ 'override ' , override printString , ' us, Pharo ' , pharo printString , ' us' ] ].
-	[ lines doWithIndex: [ :line :index | line substrings: (twelve at: index \\ 12 + 1) ] ] in: [ :block |
-		| override pharo |
-		block value.
-		override := time value: block.
-		pharo := self pharo: [ time value: block ].
-		self assert: override <= (pharo * 1.2) description: [ 'twelve sets: override ' , override printString , ' us, Pharo ' , pharo printString , ' us' ] ]
+	self assert: (VMPrimitiveStringOverrides bytesOf: a map: map) isNil.
+	self assert: (self slots at: (self slotsOf: a) first) identicalTo: a.
+	self assert: (VMPrimitiveStringOverrides bytesOf: a map: map) equals: #[ 44 46 59 ].
+	self assert: (self slots select: [ :each | each == a or: [ each class == Array and: [ each first == a ] ] ]) size equals: 1.
+	"a new set with the same characters: a set of its own"
+	fresh := CharacterSet newFrom: ',;.'.
+	self assert: (VMPrimitiveStringOverrides bytesOf: fresh map: fresh byteArrayMap) isNil.
+	self assertSlotsAgree.
+	"two slots: sets of the same first slot, the second ones different, then a third set of these two slots"
+	VMPrimitiveStringOverrides clearMaps.
+	sets := (1 to: 6000) collect: [ :each | CharacterSet newFrom: ',' ].
+	one := sets first.
+	two := sets detect: [ :each | (self slotsOf: each) first = (self slotsOf: one) first and: [ (self slotsOf: each) second ~= (self slotsOf: one) first and: [ (self slotsOf: each) second ~= (self slotsOf: one) second ] ] ] ifNone: [ nil ].
+	self assert: two notNil.
+	three := sets detect: [ :each | (self slotsOf: each) = (self slotsOf: two) and: [ each ~~ two ] ] ifNone: [ nil ].
+	2 timesRepeat: [ VMPrimitiveStringOverrides bytesOf: one map: one byteArrayMap ].
+	self assert: (VMPrimitiveStringOverrides bytesOf: two map: two byteArrayMap) isNil.
+	self assert: (self slots at: (self slotsOf: two) second) identicalTo: two.
+	self assert: (VMPrimitiveStringOverrides bytesOf: two map: two byteArrayMap) equals: #[ 44 ].
+	self assert: (VMPrimitiveStringOverrides bytesOf: one map: one byteArrayMap) equals: #[ 44 ].
+	self assert: (VMPrimitiveStringOverrides bytesOf: two map: two byteArrayMap) equals: #[ 44 ].
+	self assert: three notNil.
+	self assert: (VMPrimitiveStringOverrides bytesOf: three map: three byteArrayMap) isNil.
+	self assert: (self slots at: (self slotsOf: three) first) identicalTo: three.
+	self assert: (VMPrimitiveStringOverrides bytesOf: one map: one byteArrayMap) isNil.
+	self assert: (VMPrimitiveStringOverrides bytesOf: two map: two byteArrayMap) equals: #[ 44 ]
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testOverrideIsPresent [
 
-	self assert: (String >> #substrings:) package name equals: 'VM-Plugins-Primitives-Overrides'.
+	self assert: (String >> #substrings:) package name equals: 'VM-Plugins-Primitives-Overrides-Strings'.
 	"the methods that Pharo's code sends to the receivers and separators the primitive takes are those whose answers it computes"
 	{ ByteString. ByteSymbol } do: [ :class |
 		self assert: (class lookupSelector: #copyFrom:to:) methodClass equals: SequenceableCollection.
 		self assert: (class lookupSelector: #includes:) methodClass equals: SequenceableCollection.
 		self assert: (class lookupSelector: #indexOf:) methodClass equals: String ].
+	self assert: (Array lookupSelector: #includes:) methodClass equals: SequenceableCollection.
+	self assert: (Array lookupSelector: #indexOf:) methodClass equals: SequenceableCollection.
+	self assert: (Array lookupSelector: #indexOf:startingAt:ifAbsent:) methodClass equals: SequenceableCollection.
+	self assert: (Character lookupSelector: #=) methodClass equals: Character.
 	self assert: (CharacterSet lookupSelector: #includes:) methodClass equals: CharacterSet.
 	self assert: (String lookupSelector: #substrings) methodClass equals: String.
 	self assert: ((String >> #substrings) messages includes: #substrings:)
@@ -423,7 +503,7 @@ VMPrimitiveOverridesSubstringsTest >> testOverrideIsPresent [
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testRandomStrings [
-	"Random ByteStrings and ByteSymbols split by random ByteStrings, ByteSymbols, CharacterSets and Sets of the characters they hold"
+	"Random ByteStrings and ByteSymbols split by random ByteStrings, ByteSymbols, CharacterSets, Arrays and Sets of the characters they hold"
 
 	300 timesRepeat: [
 		| string strings separators |
@@ -433,21 +513,49 @@ VMPrimitiveOverridesSubstringsTest >> testRandomStrings [
 		self assertSubstringsOf: strings by: separators.
 		separators isEmpty ifFalse: [ self assertSubstringsOf: strings by: separators asSymbol ].
 		self assertSubstringsOf: strings by: (CharacterSet newFrom: separators).
+		self assertSubstringsOf: strings by: separators asArray.
 		self assertSubstringsOf: strings by: (Set withAll: separators) ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSubstringsTest >> testSlotsEmptied [
+	"The slots of the CharacterSets are emptied before a save, at a start and by hidden:, so that no set is saved with the image"
+
+	| set |
+	self skipWithoutPlugin.
+	set := CharacterSet newFrom: ','.
+	{ [ VMPrimitiveStringOverrides shutDown: false ]. [ VMPrimitiveStringOverrides startUp: true ]. [ VMPrimitiveOverrides hidden: false ] } do: [ :block |
+		2 timesRepeat: [ VMPrimitiveStringOverrides bytesOf: set map: set byteArrayMap ].
+		self assert: (self slots anySatisfy: [ :each | each notNil ]).
+		block value.
+		self assert: self slots size equals: 16.
+		self assert: (self slots allSatisfy: [ :each | each isNil ]) ]
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testSubstrings [
 	"#substrings, by CSSeparators"
 
-	self receivers do: [ :each |
-		| answer pharo |
-		answer := [ each substrings ] on: Error do: [ :error | error class ].
-		pharo := self pharo: [ [ each substrings ] on: Error do: [ :error | error class ] ].
-		self assert: answer class equals: pharo class.
-		self assert: answer equals: pharo.
-		answer isArray ifTrue: [
-			answer with: pharo do: [ :a :b | self assert: a class equals: b class ] ] ]
+	| receivers pharo |
+	receivers := self receivers.
+	pharo := self pharo: [ receivers collect: [ :each | self outcomeOf: each by: (String classPool at: #CSSeparators) ] ].
+	self configurations do: [ :configuration |
+		self with: configuration do: [
+			receivers with: pharo do: [ :each :expected |
+				| answer |
+				answer := [ each substrings ] on: Error do: [ :error | error class ].
+				self assert: (answer isArray
+						 ifTrue: [ {
+								 #value.
+								 answer class.
+								 (answer collect: [ :piece | {
+										  piece class.
+										  piece.
+										  (piece == each) } ]) } ]
+						 ifFalse: [ {
+								 #error.
+								 answer } ])
+					equals: expected ] ] ]
 ]
 
 { #category : 'tests' }
@@ -460,10 +568,48 @@ VMPrimitiveOverridesSubstringsTest >> testSubstringsAnswered [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesSubstringsTest >> testSubstringsByMap [
+	"substringsByMap: answers Pharo's split by the CharacterSet of the map, for random strings and sets, on every VM"
+
+	300 timesRepeat: [
+		| string set |
+		string := self randomStringOf: (random nextInteger: 60) - 1.
+		set := CharacterSet newFrom: (self randomStringOf: (random nextInteger: 5) - 1).
+		self assert: (string substringsByMap: set byteArrayMap) equals: (self pharo: [ string substrings: set ]).
+		self assert: (string asSymbol substringsByMap: set byteArrayMap) equals: (self pharo: [ string asSymbol substrings: set ]) ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesSubstringsTest >> testSubstringsOfPharo [
 
 	| receivers |
 	receivers := self receivers.
 	self separatorsOfPharo do: [ :separators |
 		self assertSubstringsOf: receivers by: separators ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesSubstringsTest >> testSwitch [
+	"The override reads the global variable VMPrimitiveStringOverridesMinimum: nil runs Pharo's code, which leaves the slots empty; my class's unload makes it nil, and its initialize sets it again"
+
+	| set |
+	self skipWithoutPlugin.
+	set := CharacterSet newFrom: ','.
+	VMPrimitiveStringOverrides clearMaps.
+	Smalltalk globals at: #VMPrimitiveStringOverridesMinimum put: nil.
+	[
+	3 timesRepeat: [ self assert: ('abcdefghij,k' substrings: set) equals: #( 'abcdefghij' 'k' ) ].
+	self assert: (self slots allSatisfy: [ :each | each isNil ]) ] ensure: [ VMPrimitiveOverrides hidden: false ].
+	self assert: VMPrimitiveStringOverrides minimums notNil.
+	[
+	VMPrimitiveStringOverrides unload.
+	self assert: VMPrimitiveStringOverrides minimums isNil.
+	self assert: ('a,b' substrings: ',') equals: #( 'a' 'b' ) ] ensure: [ VMPrimitiveStringOverrides initialize ].
+	self assert: VMPrimitiveStringOverrides minimums equals: VMPrimitiveStringOverrides minimumsOfThisVM.
+	"each split takes its fast path again: CSSeparators everywhere, the other sets on the interpreter"
+	self assert: ('abcdefghij,k' substrings: ',') equals: #( 'abcdefghij' 'k' ).
+	2 timesRepeat: [ 'abcdefghij k' substrings ].
+	self assert: (self slots anySatisfy: [ :each | each class == Array and: [ each first == (String classPool at: #CSSeparators) ] ]).
+	2 timesRepeat: [ 'abcdefghij,k' substrings: set ].
+	self assert: (self slots anySatisfy: [ :each | each class == Array and: [ each first == set ] ]) equals: Smalltalk vm isRunningCogit not
 ]

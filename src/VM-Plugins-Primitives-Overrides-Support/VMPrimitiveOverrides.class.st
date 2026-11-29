@@ -15,13 +15,13 @@ I hold what the overrides of the package `VM-Plugins-Primitives-Overrides` share
 - `MatrixTransform2x3>>#isPureTranslation`: its Smalltalk code compares the cells that the `Matrix2x3Plugin` compares (Pharo's compares `a22` with 0 and `a21` with 1, so the identity is not a translation);
 - `RxmBranch>>#matchAgainst:`, `RxmPredicate>>#matchAgainst:`, `RxmSubstring>>#matchAgainst:`, `RxmLookahaed>>#matchAgainst:`, `RxMatcher>>#searchStream:` and `#proceedSearchingStream:` use no primitive: the regex matcher keeps its stream position instead of copying all its markers (`currentState`) for every character and branch it tries (`RxMatcher>>#takeMarkers` says why the markers need no copy), a search reuses the empty markers of a failed position (`tryMatchAgain`), and, after 16 positions of a search, several leading characters below 256 are looked up in a map of 256 bytes (`prefixMapOf:`) by a block that `RxMatchOptimizer>>#usePrefixMap` puts in place of the one of Pharo's `prefixTester`;
 - `Integer>>#gcd:` (the gcd of a LargeInteger receiver, behind the arithmetic of Fractions and `lcm:`) lets `primDigitGcd` of the `LargeIntegers` plugin compute the gcd of two Integers (Lehmer's algorithm, as Pharo's code, in C); `SmallInteger>>#gcd:` keeps Pharo's code, which is faster for SmallIntegers than a call of the primitive. On 64-bit Cog a normalized LargeInteger of 8 bytes below 2^63 in magnitude with a nonzero SmallInteger argument takes Euclid's steps after one `\\` of the receiver, and the primitive on two SmallIntegers when two steps leave operands of 9 bits or more (`gcdSmallBytes`);
-- `String>>#substrings:` (also behind `substrings`) lets `primitive_strtok_r` of the `UtilsPlugin` (every version) copy the pieces of a ByteString or a ByteSymbol between separators that are exactly a ByteString, a ByteSymbol or a CharacterSet (from `strtokSetSize` characters on: 3 on Cog, 1 on the interpreter), whose characters `bytesOfCharacterSet:` reads from a copy of its map, kept for 8 maps, found by the set or by an equal map, a map seen for the first time left to Pharo's code once; an empty receiver answers a new empty Array; other receivers and separators reach Pharo's code after a few comparisons of classes; `usesStrtok` and `strtokSetSize`, class variables set at load, by `hidden:` and at each start of the image, turn the primitive off on a VM without the plugin;
+- `String>>#substrings:` (also behind `substrings`) is overridden by the package `VM-Plugins-Primitives-Overrides-Strings`, with `VMPrimitiveStringOverrides` (package `-Strings-Support`), which needs none of my methods but `hidden`, so that loading an older version of these packages leaves it as it is: `primitive_strtok_r` of the `UtilsPlugin` copies the pieces of a ByteString or a ByteSymbol between separators that are a ByteString, a ByteSymbol, an Array of Characters below 256 or a CharacterSet;
 - the arithmetic of dates (`Timespan>>#-`, `Date>>#addDays:`, `#addMonths:`, `DateAndTime>>#+`, `#dayMonthYearDo:` and, in Pharo 12 and 13, `DateAndTime>>#-`) is overridden by the packages `VM-Plugins-Primitives-Overrides-Dates` and those of its versions, with `VMPrimitiveDateOverrides`, which need no plugin and none of my methods but `hidden`, so that loading an older version of these packages leaves them as they are.
 
 Each override tries its primitive first, and runs Pharo's own code, unchanged, when the VM has no such plugin, when the primitive fails or when the arguments are not ones it answers exactly: the results are the same either way. The one difference: `reSort` sorts in a stable way, so elements that are equal but not identical (`1` and `1.0`, `'a'` and `#a`) keep their order, where Pharo's quicksort may swap them.
 
 - `VMPrimitiveOverrides hidden: true` makes every override run Pharo's code, as on a VM without the plugins (the tests compare both ways with it); `hidden: false` restores the default, for the dates too (`VMPrimitiveDateOverrides class>>#hidden:`).
-- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing`, `hasSHA256`, `hasLookup`, `hasGcd` and `hasStrtok` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), one with the blocks of SHA-256 and the lookups in method dictionaries (1.4), a LargeIntegers plugin with `primDigitGcd`, and a UtilsPlugin of any version (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`; `canUnderstand:` calls its primitive only when `lookupChecks`, set when the image starts, is not nil).
+- `VMPrimitiveOverrides hasTimSort`, `hasSimdUTF`, `hasPrinting`, `hasFloatPrinting`, `hasNumberParsing`, `hasSHA256`, `hasLookup` and `hasGcd` tell whether the VM has the plugins, a UtilsPlugin with the printing of integers (1.2), one with the printing of Floats and the reading of numbers (1.3), one with the blocks of SHA-256 and the lookups in method dictionaries (1.4), and a LargeIntegers plugin with `primDigitGcd` (asked once per session; the overrides of printing and reading call the primitive at once: the VM remembers a primitive it did not find, and fails it at once, though not for free; `gcd:`, whose cheapest calls take a tenth of a microsecond, asks `gcdSmallBytes`, a class variable set at load, by `hidden:` and at each start of the image, `startUp:`; `canUnderstand:` calls its primitive only when `lookupChecks`, set when the image starts, is not nil).
 
 Unloading the package removes the methods it replaced and leaves their classes without them; in Pharo 15 the unload of the whole package never ends (the printing of integers calls itself once removed). Start from a fresh image to get Pharo's methods back. Removing the extension `Integer>>#gcd:` alone (`MCMethodDefinition>>#unload`) leaves the `gcd:` of a LargeInteger, and so the arithmetic of Fractions with a LargeInteger part, raising a MessageNotUnderstood until Pharo's method is back. Without `SHA256>>#hashStream:`, `SHA256 hashMessage:` and HMAC-SHA256 raise `SubclassResponsibility`.
 "
@@ -45,12 +45,7 @@ Class {
 		'LookupSelectors',
 		'LookupVerified',
 		'Plugins',
-		'PluginsSession',
-		'SeparatorMaps',
-		'SeparatorMisses',
-		'SeparatorNext',
-		'StrtokSetSize',
-		'UsesStrtok'
+		'PluginsSession'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Support',
 	#package : 'VM-Plugins-Primitives-Overrides-Support'
@@ -149,58 +144,6 @@ VMPrimitiveOverrides class >> nextChunkFrom: aStream [
 	aStream class == SourceFile ifTrue: [ ^ aStream nextChunkFromBuffer ].
 	aStream class == ZnCharacterReadStream ifTrue: [ ^ aStream nextChunkFromBuffer ].
 	^ nil
-]
-
-{ #category : 'splitting' }
-VMPrimitiveOverrides class >> bytesOfCharacterSet: aCharacterSet [
-	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsByCharacterSet: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256, or when its map is not among those kept, so that Pharo's code answers this time.
-	SeparatorMaps keeps 8 maps, each in an entry { a set. a copy of its map. nil or the bytes of that copy }; the entry is found by the identity of the set and an equal map, else by an equal map alone (a new set with the same characters, as CharacterSet class>>#separators answers, finds the entry of an earlier one). A map not kept is copied into the slot of its set, or into the next slot in turn (SeparatorNext, from the first slot on, so that the entries end at the first nil), without its bytes: they are read from the copy when the map is found again (#bytesOf:in:at:). So the bytes are those of the copy beside them, never read from the map, which another process may be changing.
-	SeparatorMisses counts the calls whose set was not kept and whose map was found nowhere, since the last one whose map was found in another set's entry. Above 8, more maps than slots are used in turn: then such a call looks for an equal map and keeps its own only every 16th time, else it answers nil at once (with 10 sets in turn, every call compared 8 maps, copied one and found none: 3.4 times Pharo's time for 4 characters)"
-
-	| map maps entry slot index misses |
-	map := aCharacterSet byteArrayMap.
-	(map class == ByteArray and: [ map size = 256 ]) ifFalse: [ ^ nil ].
-	(maps := SeparatorMaps) ifNil: [
-		SeparatorNext := 0.
-		SeparatorMisses := 0.
-		SeparatorMaps := maps := Array new: 8 ].
-	"the set itself: the slots are filled in turn from the first, so the entries end at the first nil"
-	index := 0.
-	[ (index := index + 1) <= maps size and: [ (entry := maps at: index) notNil ] ] whileTrue: [
-		(entry at: 1) == aCharacterSet ifTrue: [
-			(entry at: 2) = map ifTrue: [ ^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ].
-			slot := index ] ].
-	SeparatorMisses := misses := SeparatorMisses + 1.
-	(misses > maps size and: [ (misses bitAnd: 15) ~= 0 ]) ifTrue: [ ^ nil ].
-	"another set with an equal map"
-	index := 0.
-	[ (index := index + 1) <= maps size and: [ (entry := maps at: index) notNil ] ] whileTrue: [
-		(entry at: 2) = map ifTrue: [
-			SeparatorMisses := 0.
-			^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ] ].
-	slot ifNil: [ SeparatorNext := slot := (SeparatorNext ifNil: [ 0 ]) \\ maps size + 1 ].
-	maps at: slot put: {
-			aCharacterSet.
-			map copy.
-			nil }.
-	^ nil
-]
-
-{ #category : 'splitting' }
-VMPrimitiveOverrides class >> bytesOf: entry in: maps at: index [
-	"The bytes of entry, { a set. a copy of its map. nil }, in the slot index of maps (SeparatorMaps): the indices less one of the entries of the copy that are not 0, kept in a new entry in that slot"
-
-	| copy buffer count bytes |
-	copy := entry at: 2.
-	buffer := ByteArray new: 256.
-	count := 0.
-	1 to: 256 do: [ :each | (copy at: each) = 0 ifFalse: [ buffer at: (count := count + 1) put: each - 1 ] ].
-	bytes := buffer copyFrom: 1 to: count.
-	maps at: index put: {
-			(entry at: 1).
-			copy.
-			bytes }.
-	^ bytes
 ]
 
 { #category : 'lookup' }
@@ -609,13 +552,6 @@ VMPrimitiveOverrides class >> hasSimdUTF [
 ]
 
 { #category : 'plugins' }
-VMPrimitiveOverrides class >> hasStrtok [
-	"Whether the VM has a UtilsPlugin, whose primitive_strtok_r every version has"
-
-	^ self plugin: #strtok
-]
-
-{ #category : 'plugins' }
 VMPrimitiveOverrides class >> hasTimSort [
 	"Whether the VM has the TimSortPlugin"
 
@@ -672,12 +608,12 @@ VMPrimitiveOverrides class >> hidden [
 
 { #category : 'switch' }
 VMPrimitiveOverrides class >> hidden: aBoolean [
-	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates read their own copy of the switch, the global variable VMPrimitiveDateOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: when their package VM-Plugins-Primitives-Overrides-Dates-Support is loaded"
+	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates read their own copy of the switch, the global variable VMPrimitiveDateOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: when their package VM-Plugins-Primitives-Overrides-Dates-Support is loaded; String>>#substrings: reads the global variable VMPrimitiveStringOverridesMinimum, set through VMPrimitiveStringOverrides class>>#hidden: when the package VM-Plugins-Primitives-Overrides-Strings-Support is loaded"
 
 	Hidden := aBoolean.
 	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ].
+	Smalltalk globals at: #VMPrimitiveStringOverrides ifPresent: [ :strings | strings hidden: aBoolean ].
 	self updateGcd.
-	self updateStrtok.
 	self updateLookup
 ]
 
@@ -688,7 +624,6 @@ VMPrimitiveOverrides class >> initialize [
 	Base64Maps := nil.
 	PluginsSession := nil.
 	self updateGcd.
-	self updateStrtok.
 	SessionManager default registerUserClassNamed: self name.
 	SystemAnnouncer uniqueInstance unsubscribe: self.
 	SystemAnnouncer uniqueInstance when: MethodAdded , MethodModified , MethodRemoved send: #methodChanged: to: self.
@@ -707,10 +642,9 @@ VMPrimitiveOverrides class >> plugin: aSymbol [
 
 { #category : 'system startup' }
 VMPrimitiveOverrides class >> startUp: resuming [
-	"The image may start on another VM: #gcdSmallBytes and #usesStrtok again; lookupChecks and implementorsChecks follow its UtilsPlugin, and the methods they name are verified again"
+	"The image may start on another VM: #gcdSmallBytes again; lookupChecks and implementorsChecks follow its UtilsPlugin, and the methods they name are verified again"
 
 	self updateGcd.
-	self updateStrtok.
 	self verifyLookup
 ]
 
@@ -735,7 +669,6 @@ VMPrimitiveOverrides class >> plugins [
 			           at: #gcd put: (12 primDigitGcd: 18) = 6;
 			           at: #sha256 put: (self primSHA256: (WordArray new: 8) bytes: ByteArray new from: 1 to: 0) notNil;
 			           at: #lookup put: (self primCanUnderstand: #yourself in: Object checks: self currentLookupMethods first) == true;
-			           at: #strtok put: ('' primSplitBytesBy: '' inclusive: false) notNil;
 			           yourself.
 		HasSHA256 := Plugins at: #sha256.
 		PluginsSession := Smalltalk session ].
@@ -848,33 +781,6 @@ VMPrimitiveOverrides class >> usesSHA256 [
 VMPrimitiveOverrides class >> usesSimdUTF [
 
 	^ self hidden not and: [ self hasSimdUTF ]
-]
-
-{ #category : 'switch' }
-VMPrimitiveOverrides class >> updateStrtok [
-	"Set #usesStrtok from the switch and the VM's plugin, and #strtokSetSize from it and the VM"
-
-	UsesStrtok := self hidden not and: [ self hasStrtok ].
-	StrtokSetSize := UsesStrtok
-		                 ifTrue: [
-			                 Smalltalk vm isRunningCogit
-				                 ifTrue: [ 3 ]
-				                 ifFalse: [ 1 ] ]
-		                 ifFalse: [ SmallInteger maxVal ]
-]
-
-{ #category : 'switch' }
-VMPrimitiveOverrides class >> strtokSetSize [
-	"Sent by String>>#substrings: for a receiver that is exactly a ByteString or a ByteSymbol, not empty, and separators that are exactly a CharacterSet: the smallest size of the receiver that it splits with the UtilsPlugin (String>>#substringsByCharacterSet:). On Cog 3: for 1 or 2 characters, the check of the set's map and the calls cost more than Pharo's loop (at 3 characters both take about 0.2 us); on the interpreter (the WebAssembly VM) 1: at 1 character the primitive already takes 0.78 times Pharo's time. SmallInteger maxVal when #usesStrtok is false. A class variable, which #updateStrtok sets with UsesStrtok"
-
-	^ StrtokSetSize ifNil: [ SmallInteger maxVal ]
-]
-
-{ #category : 'switch' }
-VMPrimitiveOverrides class >> usesStrtok [
-	"Sent by String>>#substrings: before its primitive, once the classes of the receiver and the separators are ones it takes: false when hidden or on a VM without a UtilsPlugin, whose failing call would make Pharo's code 5 to 20% slower. A class variable, which #updateStrtok sets at load, by hidden: and at each start of the image: a session check, as in #plugins, would cost a tenth of a short split"
-
-	^ UsesStrtok == true
 ]
 
 { #category : 'switch' }
