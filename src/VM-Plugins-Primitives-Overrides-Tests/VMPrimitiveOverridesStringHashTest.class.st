@@ -250,7 +250,7 @@ VMPrimitiveOverridesStringHashTest >> testKnownAnswers [
 
 { #category : 'tests' }
 VMPrimitiveOverridesStringHashTest >> testMessages [
-	"The override sends to the string, to its size and to the initial hash the messages that Pharo's code sends them, in the same order, and no other, and it answers, or raises, the same: objects that answer another class to class (ByteString, ByteSymbol, WideString, WideSymbol, String or Object) and a size that grows at each size or not (VMPrimitiveOverridesImpostor); strings of 0 to 30 elements, sizes (0 to 6, nil, a Fraction, a Point) and initial hashes (SmallIntegers, a LargeInteger, nil) that record what they receive (VMPrimitiveOverridesRecorder); and a size of nil whose MessageNotUnderstood is resumed with false, which is signalled as many times as with Pharo's code"
+	"The override sends to the string, to its size and to the initial hash the messages that Pharo's code sends them, in the same order, and no other, and it answers, or raises, the same: objects that answer another class to class (ByteString, ByteSymbol, WideString, WideSymbol, String or Object) and a size that grows at each size or not (VMPrimitiveOverridesImpostor); strings of 0 to 30 elements, sizes (0 to 6, nil, a Fraction, a Point) and initial hashes (SmallIntegers, a LargeInteger, nil) that record what they receive (VMPrimitiveOverridesRecorder); a size of nil whose MessageNotUnderstood is resumed with false, and Arrays of Points and Floats, which take Pharo's loop, whose MessageNotUnderstood (bitAnd:) are resumed with 7: the errors are signalled as many times as with Pharo's code, and the answers are the same"
 
 	| strings count pharoCount answer pharoAnswer |
 	{ ByteString. ByteSymbol. WideString. WideSymbol. String. Object } do: [ :claimed |
@@ -290,7 +290,21 @@ VMPrimitiveOverridesStringHashTest >> testMessages [
 		               do: [ :error |
 			               pharoCount := pharoCount + 1.
 			               error resume: false ].
-	self assert: { answer. count } equals: { pharoAnswer. pharoCount }
+	self assert: { answer. count } equals: { pharoAnswer. pharoCount }.
+	{ (1 to: 5) collect: [ :each | each @ each ]. (1 to: 5) collect: [ :each | each + 0.5 ]. #( 1 2 3 4 5 ) } do: [ :array |
+		count := 0.
+		answer := [ String stringHash: array initialHash: 13312 ]
+			          on: MessageNotUnderstood
+			          do: [ :error |
+				          count := count + 1.
+				          error resume: 7 ].
+		pharoCount := 0.
+		pharoAnswer := [ self pharo: array from: 13312 ]
+			               on: MessageNotUnderstood
+			               do: [ :error |
+				               pharoCount := pharoCount + 1.
+				               error resume: 7 ].
+		self assert: { answer. count } equals: { pharoAnswer. pharoCount } ]
 ]
 
 { #category : 'tests' }
