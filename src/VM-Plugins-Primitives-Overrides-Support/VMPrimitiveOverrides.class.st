@@ -46,7 +46,9 @@ Class {
 		'LookupVerified',
 		'Plugins',
 		'PluginsSession',
-		'SeparatorBytes',
+		'SeparatorMaps',
+		'SeparatorNext',
+		'StrtokSetSize',
 		'UsesStrtok'
 	],
 	#category : 'VM-Plugins-Primitives-Overrides-Support',
@@ -150,24 +152,41 @@ VMPrimitiveOverrides class >> nextChunkFrom: aStream [
 
 { #category : 'splitting' }
 VMPrimitiveOverrides class >> bytesOfCharacterSet: aCharacterSet [
-	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsByCharacterSet: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256. The answer for the last set is kept with a copy of its map (SeparatorBytes, { the set. the copy. the bytes }), and given again while the set is the same object with the same map: a set changed since is read again"
+	"A ByteArray of the values below 256 of the characters in aCharacterSet (exactly a CharacterSet), those for which its includes: answers true, as String>>#substringsByCharacterSet: passes them to the UtilsPlugin; nil when its map is not a ByteArray of 256, or when its map is not among those kept, so that Pharo's code answers this time.
+	SeparatorMaps keeps 4 maps, each in an entry { a set. a copy of its map. nil or the bytes of that copy }; the entry is found by the identity of the set and an equal map, else by an equal map alone (a new set with the same characters, as CharacterSet class>>#separators answers, finds the entry of an earlier one). A map not kept is copied into the slot of its set, or into the next slot in turn (SeparatorNext), without its bytes: they are read from the copy when the map is found again (#bytesOf:in:at:). So the bytes are those of the copy beside them, never read from the map, which another process may be changing"
 
-	| map cache bytes count |
+	| map maps entry slot |
 	map := aCharacterSet byteArrayMap.
 	(map class == ByteArray and: [ map size = 256 ]) ifFalse: [ ^ nil ].
-	cache := SeparatorBytes.
-	(cache notNil and: [ (cache at: 1) == aCharacterSet and: [ (cache at: 2) = map ] ]) ifTrue: [
-		^ cache at: 3 ].
+	(maps := SeparatorMaps) ifNil: [ SeparatorMaps := maps := Array new: 4 ].
+	1 to: 4 do: [ :index |
+		((entry := maps at: index) notNil and: [ (entry at: 1) == aCharacterSet ]) ifTrue: [
+			(entry at: 2) = map ifTrue: [ ^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ].
+			slot := index ] ].
+	1 to: 4 do: [ :index |
+		((entry := maps at: index) notNil and: [ (entry at: 2) = map ]) ifTrue: [ ^ (entry at: 3) ifNil: [ self bytesOf: entry in: maps at: index ] ] ].
+	slot ifNil: [ SeparatorNext := slot := (SeparatorNext ifNil: [ 0 ]) \\ 4 + 1 ].
+	maps at: slot put: {
+			aCharacterSet.
+			map copy.
+			nil }.
+	^ nil
+]
+
+{ #category : 'splitting' }
+VMPrimitiveOverrides class >> bytesOf: entry in: maps at: index [
+	"The bytes of entry, { a set. a copy of its map. nil }, in the slot index of maps (SeparatorMaps): the indices less one of the entries of the copy that are not 0, kept in a new entry in that slot"
+
+	| copy buffer count bytes |
+	copy := entry at: 2.
+	buffer := ByteArray new: 256.
 	count := 0.
-	map do: [ :each | each = 0 ifFalse: [ count := count + 1 ] ].
-	bytes := ByteArray new: count.
-	count := 0.
-	1 to: 256 do: [ :index |
-		(map at: index) = 0 ifFalse: [ bytes at: (count := count + 1) put: index - 1 ] ].
-	SeparatorBytes := {
-		                  aCharacterSet.
-		                  map copy.
-		                  bytes }.
+	1 to: 256 do: [ :each | (copy at: each) = 0 ifFalse: [ buffer at: (count := count + 1) put: each - 1 ] ].
+	bytes := buffer copyFrom: 1 to: count.
+	maps at: index put: {
+			(entry at: 1).
+			copy.
+			bytes }.
 	^ bytes
 ]
 
@@ -820,9 +839,22 @@ VMPrimitiveOverrides class >> usesSimdUTF [
 
 { #category : 'switch' }
 VMPrimitiveOverrides class >> updateStrtok [
-	"Set #usesStrtok from the switch and the VM's plugin"
+	"Set #usesStrtok from the switch and the VM's plugin, and #strtokSetSize from it and the VM"
 
-	UsesStrtok := self hidden not and: [ self hasStrtok ]
+	UsesStrtok := self hidden not and: [ self hasStrtok ].
+	StrtokSetSize := UsesStrtok
+		                 ifTrue: [
+			                 Smalltalk vm isRunningCogit
+				                 ifTrue: [ 3 ]
+				                 ifFalse: [ 1 ] ]
+		                 ifFalse: [ SmallInteger maxVal ]
+]
+
+{ #category : 'switch' }
+VMPrimitiveOverrides class >> strtokSetSize [
+	"Sent by String>>#substrings: for a receiver that is exactly a ByteString or a ByteSymbol, not empty, and separators that are exactly a CharacterSet: the smallest size of the receiver that it splits with the UtilsPlugin (String>>#substringsByCharacterSet:). On Cog 3: for 1 or 2 characters, the check of the set's map and the calls cost more than Pharo's loop (at 3 characters both take about 0.2 us); on the interpreter (the WebAssembly VM) 1: at 1 character the primitive already takes 0.78 times Pharo's time. SmallInteger maxVal when #usesStrtok is false. A class variable, which #updateStrtok sets with UsesStrtok"
+
+	^ StrtokSetSize ifNil: [ SmallInteger maxVal ]
 ]
 
 { #category : 'switch' }
