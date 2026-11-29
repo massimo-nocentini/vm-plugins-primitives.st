@@ -48,7 +48,7 @@ VMPrimitiveStringOverrides class >> minimum [
 
 { #category : 'switch' }
 VMPrimitiveStringOverrides class >> minimumHidden: hidden plugin: plugin cogit: cogit [
-	"The value of the switch: SmallInteger maxVal (Pharo's code for every string) when hidden or without the primitive; else 3 on Cog and 1 on the interpreter. Per call of String stringHash: s initialHash: 0, Pharo's loop / the primitive, in ns: on 64-bit Cog 0 bytes 22 / 80, 1 byte 52 / 80, 2 bytes 82 / 80, 3 bytes 112 / 81, 16 bytes 516 / 84; in node 98 / 172 for 0 bytes, 190 / 175 for 1, 700 / 178 for 3"
+	"The value of the switch: SmallInteger maxVal (Pharo's code for every string) when hidden or without the primitive; else 3 on Cog and 1 on the interpreter. Per call of String stringHash: s initialHash: 0 (400,000 calls in Pharo 15), Pharo's loop / the primitive, in ns: on 64-bit Cog 0 bytes 21 / 80, 1 byte 51 / 80, 2 bytes 80 / 82, 3 bytes 109 / 78, 16 bytes 502 / 80; in node 0 bytes 98 / 172, 1 byte 193 / 185, 2 bytes 288 / 185, 3 bytes 370 / 185. 32-bit Cog, not measured, takes 3 too"
 
 	(hidden or: [ plugin not ]) ifTrue: [ ^ SmallInteger maxVal ].
 	^ cogit
