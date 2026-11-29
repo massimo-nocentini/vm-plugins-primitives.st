@@ -5,9 +5,10 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Tests` (group `Tests`): their tests, on both ways;
 - `VM-Plugins-Primitives-Cairo` (group `Cairo`, opt-in, not in `default`): the image side of the CairoPlugin (pharo-vm, `plugins/CairoPlugin`, `docs/CairoPlugin.md`), Athens drawing through cairo without the FFI's callout: `CairoPlugin install` patches the hot Athens-Cairo methods at run time (reversibly, `CairoPlugin uninstall`), each falling back to its original FFI callout when the primitive fails or the VM has no plugin;
 - `VM-Plugins-Primitives-Cairo-Tests` (group `CairoTests`) and `VM-Plugins-Primitives-Cairo-Benchmarks` (group `CairoBenchmarks`): its tests and benchmarks;
-- `VM-Plugins-Primitives-Overrides` (group `Overrides`, opt-in, not in `default`): overrides of methods of Pharo (sorting, Zinc's base64, MD5, integer printing, the ZipPlugin's methods, MatrixTransform2x3, SHA-256, the gcd of LargeIntegers, the hash of ByteStrings by String class>>#stringHash:initialHash:, canUnderstand: and allImplementorsOf:, the preambles of the sources, and the regex matcher, without a primitive) that try primitives of the VM first, or read from the buffer they have, and run Pharo's code otherwise, with the same answers; it requires `VM-Plugins-Primitives-Overrides-Support` (`VMPrimitiveOverrides` and the new methods the overrides send), loaded first, so that each override works as soon as it is compiled (the compiler itself prints integers and sorts);
+- `VM-Plugins-Primitives-Overrides` (group `Overrides`, opt-in, not in `default`): overrides of methods of Pharo (sorting, Zinc's base64, MD5, integer printing, the ZipPlugin's methods, MatrixTransform2x3, SHA-256, the gcd of LargeIntegers, canUnderstand: and allImplementorsOf:, the preambles of the sources, and the regex matcher, without a primitive) that try primitives of the VM first, or read from the buffer they have, and run Pharo's code otherwise, with the same answers; it requires `VM-Plugins-Primitives-Overrides-Support` (`VMPrimitiveOverrides` and the new methods the overrides send), loaded first, so that each override works as soon as it is compiled (the compiler itself prints integers and sorts);
 - `VM-Plugins-Primitives-Overrides-Pharo12` (Pharo 12 and 13) and `VM-Plugins-Primitives-Overrides-Pharo14` (Pharo 14 and later) (group `Overrides` too, the one of the image's version): the overrides whose Pharo code differs between them: the loop of `ChunkReadStream`, `#basicNextChunk` in Pharo 12 and 13, `#next` in Pharo 14 and later, and `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` (behind `sourceCode` and `timeStamp`) of `SourceFileArray` in Pharo 12 and 13, of `FilesSourcesManager` in Pharo 14 and later;
 - `VM-Plugins-Primitives-Overrides-Dates-Support` and `VM-Plugins-Primitives-Overrides-Dates` (group `Overrides` too): `VMPrimitiveDateOverrides` and the methods the overrides of dates send, then the overrides of `DateAndTime>>#+` and `#dayMonthYearDo:`; `VM-Plugins-Primitives-Overrides-Dates-Pharo12` (Pharo 12) and `-Dates-Pharo13` (13 and later): `Date>>#addMonths:`; `-Dates-Pharo12to13` (Pharo 12 and 13) and `-Dates-Pharo14` (14 and later): `Timespan>>#-`, `Date>>#addDays:` and, in Pharo 12 and 13, `DateAndTime>>#-`. They are packages of their own so that loading an older version of this baseline, which has none of them, leaves them as they are;
+- `VM-Plugins-Primitives-Overrides-Strings-Support` and `VM-Plugins-Primitives-Overrides-Strings` (group `Overrides` too): `VMPrimitiveStringOverrides` (the switch and the wrapper of `primitiveStringHash` of the `MiscPrimitivePlugin`), then the override of `String class>>#stringHash:initialHash:` (the hash of ByteStrings and ByteSymbols that `MCMethodDefinition>>#hash`, `Path>>#hash` and Metacello's registrations send to `String`) and Pharo's code of it in `WideString class` and `WideSymbol class`. Packages of their own, as those of dates, since Monticello hashes its definitions through that method while it loads: loading an older version of this baseline leaves them as they are;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -51,15 +52,19 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Dates'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Dates-Support' ) ];
+			package: 'VM-Plugins-Primitives-Overrides-Strings-Support'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			package: 'VM-Plugins-Primitives-Overrides-Strings'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Strings-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
-			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' ) ].
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-Strings' ) ].
 		spec
 			group: 'Core' with: #( 'VM-Plugins-Primitives' );
 			group: 'Tests' with: #( 'VM-Plugins-Primitives-Tests' );
 			group: 'Cairo' with: #( 'VM-Plugins-Primitives-Cairo' );
 			group: 'CairoTests' with: #( 'VM-Plugins-Primitives-Cairo-Tests' );
 			group: 'CairoBenchmarks' with: #( 'VM-Plugins-Primitives-Cairo-Benchmarks' );
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' );
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-Strings' );
 			group: 'OverridesTests' with: #( 'VM-Plugins-Primitives-Overrides-Tests' );
 			group: 'default' with: #( 'Core' 'Tests' ).
 		spec postLoadDoIt: #overridesPostLoad ].
