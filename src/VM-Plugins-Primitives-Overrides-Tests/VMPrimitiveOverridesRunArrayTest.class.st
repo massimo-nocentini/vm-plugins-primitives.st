@@ -1,11 +1,11 @@
 "
 I check the override of `RunArray>>#copyReplaceFrom:to:with:` (behind the appends, replacements, concatenations and attributes of Texts): on generated RunArrays and Texts, everything that can be seen of the answer and of the receiver is what Pharo's code gives, which the same override runs with `VMPrimitiveOverrides hidden: true`: the runs, the values (the same objects, slot by slot), the cache `lastIndex`, `lastRun`, `lastOffset` of the answer and of the receiver, and the errors.
 
-The RunArrays have from 1 to 300 runs, of lengths 0 to 4, and values among equal objects that are not the same (empty Arrays, Arrays of attributes, 1 and 1.0, nil); their cache is empty, loaded by `at:` of an index from -1 to the size + 2 (also beyond the size + 1, where `at:setRunOffsetAndValue:` answers past the last run), or one that does not hold (as `coalesce` leaves it); some have runs that are negative, Floats, Fractions, LargeIntegers, nil or Points. The replacements are RunArrays of 0 to 5 runs (with zero or Float runs), the receiver itself, or an Array. The indexes go from -1 to the size + 3, `stop` from `start - 3` on, and some are Floats or nil.
+The RunArrays have from 1 to 300 runs, of lengths 0 to 4, and values among equal objects that are not the same (empty Arrays, Arrays of attributes, 1 and 1.0, nil); their cache is empty, loaded by `at:` of an index from -1 to the size + 2 (also beyond the size + 1, where `at:setRunOffsetAndValue:` answers past the last run), or one that does not hold (as `coalesce` leaves it); some have runs that are negative, Floats, Fractions, LargeIntegers, nil or Points (`testOddRuns` puts one at each place, with indexes around it and from 1). The replacements are RunArrays of 0 to 5 runs (with zero or Float runs), the receiver itself, or an Array; `testEdges` adds receivers without runs and replacements whose values are fewer or more than their runs. The indexes go from -1 to the size + 3, `stop` from `start - 3` on, and some are Floats or nil. Every answer is also checked to be neither the receiver nor the replacement, and to hold none of their Arrays (`sharing:with:`), as Pharo's.
 
-The comparisons sent to the values, and the receiver's cache at each, are checked by `testComparisons`, with values that record them (`VMPrimitiveOverridesLoggedValue`), also when an addition of runs fails (`testErrorsInMerges`); a read-only receiver signals as many `ModificationForbidden` (`testReadOnly`).
+The comparisons sent to the values, and the receiver's cache at each, are checked by `testComparisons`, with values that record them (`VMPrimitiveOverridesLoggedValue`), also when an addition of runs fails (`testErrorsInMerges`), and when such a value's `=` changes the receiver through RunArray's own messages, during the first or the second comparison (`testChangedDuringComparison`); a read-only receiver signals as many `ModificationForbidden` (`testReadOnly`).
 
-Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove.
+Every test runs with the switch at 0 (`performTest`): the override makes the copy from 1 run, as on Cog, also on the WebAssembly VM, whose own minimum (`VMPrimitiveTextOverrides class>>#runsMinimumOfThisVM`) is checked by `testMinimum`, with random cases under minimums of 100 and 1,000; `testFastPathTaken` checks, with a method that counts its calls in the place of the helper, that the override reaches the helper from that number of runs on, and not below it. `testPackages` and `testWithoutItsSupport` check that the override sends nothing that an older version of the baseline would remove, and that `VMPrimitiveTextOverrides class>>#unload`, which Monticello sends when `-Text-Support` is removed, sets the switch to nil.
 
 `testTextSequences` applies the same random sequence of operations to two Texts, one with Pharo's code: `replaceFrom:to:with:`, `nextPutAll:` of a WriteStream and of a TextStream, `addAttribute:from:to:`, `removeAttribute:from:to:`, `copyReplaceFrom:to:with:`, `,`, `reversed`, `copyFrom:to:`, `append:`, `prepend:`, `at:put:` and `mapValues:` and `coalesce` of the runs; after each, the strings, the runs, the attributes, the caches, the answers, `printString` and `asString` must agree. `testMicrodown` renders a document both ways.
 "
@@ -228,16 +228,38 @@ VMPrimitiveOverridesRunArrayTest >> assertCopyReplaceSeed: seed runs: count [
 
 { #category : 'helpers' }
 VMPrimitiveOverridesRunArrayTest >> runCopyReplace: inputs [
-	"The outcome of copyReplaceFrom:to:with: of inputs { receiver. replacement. start. stop }, then the snapshots of the receiver and the replacement"
+	"The outcome of copyReplaceFrom:to:with: of inputs { receiver. replacement. start. stop }, then the snapshots of the receiver and the replacement, and what the answer shares with them (sharing:with:)"
 
-	| outcome |
-	outcome := self outcome: [ inputs first copyReplaceFrom: (inputs at: 3) to: (inputs at: 4) with: inputs second ].
+	| answer outcome |
+	outcome := self outcome: [ answer := inputs first copyReplaceFrom: (inputs at: 3) to: (inputs at: 4) with: inputs second ].
 	^ {
 		  outcome.
 		  (self snapshot: inputs first).
 		  (self snapshot: inputs second).
 		  (inputs third) printString.
-		  (inputs at: 4) printString }
+		  (inputs at: 4) printString.
+		  (self sharing: answer with: inputs) }
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRunArrayTest >> sharing: answer with: inputs [
+	"Whether answer is the receiver or the replacement of inputs, and, for a RunArray, whether its runs or values Array is one of theirs: Pharo's code always answers a new RunArray with new Arrays"
+
+	| others |
+	others := { inputs first. inputs second }.
+	^ (others collect: [ :each | answer == each ]) , ((answer isKindOf: RunArray)
+		   ifTrue: [
+			   others
+				   inject: #()
+				   into: [ :all :each |
+					   all , ((each isKindOf: RunArray)
+						    ifTrue: [ {
+								    (answer runs == each runs).
+								    (answer values == each values).
+								    (answer runs == each values).
+								    (answer values == each runs) } ]
+						    ifFalse: [ #() ]) ] ]
+		   ifFalse: [ #() ])
 ]
 
 { #category : 'tests' }
@@ -303,30 +325,46 @@ VMPrimitiveOverridesRunArrayTest >> testEdges [
 	cases add: [ { (RunArray runs: #( 3 2 ) values: #( #a #b )). (RunArray runs: #( 1 ) values: #( #c )). 1. 4 } ].
 	cases add: [ { (RunArray runs: #( 3 -2 ) values: #( #a #b )). (RunArray runs: #( 1 ) values: #( #c )). 1. 4 } ].
 	cases add: [ { (RunArray runs: #( 3 2 ) values: #( #a #b )). (RunArray runs: { nil } values: #( #c )). 1. 5 } ].
+	"no runs: start = 1 is the whole copy (Pharo's size sends nothing then); other starts fail"
+	#( #( 1 0 ) #( 1 1 ) #( 1 7 ) #( 2 1 ) #( 2 3 ) ) do: [ :indexes |
+		{ RunArray new. (RunArray runs: #( 1 ) values: #( #c )). (RunArray runs: #( 2 0 ) values: #( #c #d )) } do: [ :replacement |
+			cases add: [ { RunArray new. replacement copy. indexes first. indexes second } ].
+			cases add: [ { (RunArray runs: #() values: #( #a )). replacement copy. indexes first. indexes second } ] ] ].
+	"replacements whose values are fewer or more than their runs, everywhere: Pharo's code reads its values by the runs"
+	{ #( 1 1 1 ). #( 1 1 ). #( 2 ). #() } do: [ :replacementRuns |
+		{ #( #x #y ). #( #x #y #w ). #( #b ). #() } do: [ :replacementValues |
+			replacementRuns size = replacementValues size ifFalse: [
+				#( #( 1 0 ) #( 1 2 ) #( 1 7 ) #( 1 8 ) #( 3 4 ) #( 4 3 ) #( 6 5 ) #( 8 7 ) #( 9 8 ) ) do: [ :indexes |
+					cases add: [ { (RunArray runs: #( 2 3 3 ) values: #( #a #b #c )). (RunArray runs: replacementRuns copy values: replacementValues copy). indexes first. indexes second } ] ] ] ] ].
 	cases do: [ :make | self assert: (self runCopyReplace: make value) sameAs: (self pharo: [ self runCopyReplace: make value ]) ]
 ]
 
 { #category : 'tests' }
 VMPrimitiveOverridesRunArrayTest >> testOddRuns [
-	"Receivers of 3 to 40 runs with one run that is negative, a Float, a Fraction, a LargeInteger, nil or a Point, at each place, and the indexes around it: Pharo's code runs, and answers or fails as without the override"
+	"Receivers of 3 to 40 runs with one run that is negative, a Float, a Fraction, a LargeInteger, nil or a Point, at each place, and the indexes around it, or from 1 (where the override sends self size first, then checks the runs with naturalSize or naturalRuns): Pharo's code runs, and answers or fails as without the override"
 
 	#( 3 9 17 40 ) do: [ :count |
 		{ -1. -5. 2.5. 0.0. 1 / 2. (2 raisedTo: 64). nil. 1 @ 1 } do: [ :odd |
 			1 to: count do: [ :place |
+				| indexes |
+				indexes := OrderedCollection new.
 				#( 1 2 3 5 ) do: [ :start |
-					#( 0 1 4 ) do: [ :length |
-						| make |
-						make := [
-						        | runs |
-						        runs := Array new: count withAll: 2.
-						        runs at: place put: odd.
-						        (place < count and: [ odd class == Fraction ]) ifTrue: [ runs at: place + 1 put: 3 / 2 ].
-						        {
-							        (RunArray runs: runs values: ((1 to: count) collect: [ :index | self valuePool at: index \\ 3 + 1 ])).
-							        (RunArray runs: #( 1 ) copy values: { self valuePool at: 3 }).
-							        (place - 1 * 2 + start).
-							        (place - 1 * 2 + start + length - 1) } ].
-						self assert: (self runCopyReplace: make value) sameAs: (self pharo: [ self runCopyReplace: make value ]) ] ] ] ] ]
+					#( 0 1 4 ) do: [ :length | indexes add: { place - 1 * 2 + start. place - 1 * 2 + start + length - 1 } ] ].
+				#( 0 2 ) do: [ :stop | indexes add: { 1. stop } ].
+				indexes add: { 1. count * 2 - 4 }.
+				indexes do: [ :pair |
+					| make |
+					make := [
+					        | runs |
+					        runs := Array new: count withAll: 2.
+					        runs at: place put: odd.
+					        (place < count and: [ odd class == Fraction ]) ifTrue: [ runs at: place + 1 put: 3 / 2 ].
+					        {
+						        (RunArray runs: runs values: ((1 to: count) collect: [ :index | self valuePool at: index \\ 3 + 1 ])).
+						        (RunArray runs: #( 1 ) copy values: { self valuePool at: 3 }).
+						        pair first.
+						        pair second } ].
+					self assert: (self runCopyReplace: make value) sameAs: (self pharo: [ self runCopyReplace: make value ]) ] ] ] ]
 ]
 
 { #category : 'tests' }
@@ -619,7 +657,7 @@ VMPrimitiveOverridesRunArrayTest >> testPackages [
 
 	| helpers older sent |
 	self assert: (RunArray >> #copyReplaceFrom:to:with:) package name equals: 'VM-Plugins-Primitives-Overrides-Text'.
-	helpers := #( #copyReplaceRunsFrom:to:with: #naturalRunsSize #cacheHoldsRunAt:size: #seekRunOf:at: #startSeekOf:at:size: ) collect: [ :each | RunArray >> each ].
+	helpers := #( #copyReplaceRunsFrom:to:with: #naturalSize #naturalRuns #naturalRunsSize #cacheHoldsRunAt:size: #seekRunOf:at: #startSeekOf:at:size: ) collect: [ :each | RunArray >> each ].
 	helpers do: [ :each | self assert: each package name equals: 'VM-Plugins-Primitives-Overrides-Text-Support' ].
 	self assert: VMPrimitiveTextOverrides package name equals: 'VM-Plugins-Primitives-Overrides-Text-Support'.
 	older := Set new.
@@ -663,7 +701,7 @@ VMPrimitiveOverridesRunArrayTest >> testReadOnly [
 
 { #category : 'tests' }
 VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
-	"While the switch is nil, as after VM-Plugins-Primitives-Overrides-Text-Support is removed (VMPrimitiveTextOverrides class>>#unload), the override runs Pharo's code and sends none of the methods of that package: with them out of their classes, Texts work, and answer what Pharo's code answers"
+	"When VM-Plugins-Primitives-Overrides-Text-Support is removed, Monticello sends VMPrimitiveTextOverrides class>>#unload, which sets the switch to nil and unregisters the class from the SessionManager: the override then runs Pharo's code and sends none of the methods of that package. Here unload is sent, then the methods are taken out of their classes: Texts work, and answer what Pharo's code answers; initialize sets the switch and the registration again"
 
 	| support methods blocks expected actual |
 	support := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Text-Support'.
@@ -679,8 +717,11 @@ VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
 	expected := self pharo: [ blocks collect: [ :each | self snapshot: each value ] ].
 	methods := support methods asArray.
 	self assert: methods size >= 10.
+	self assert: (SessionManager default hasRegistered: VMPrimitiveTextOverrides name).
 	[
-	Smalltalk globals at: #VMPrimitiveTextOverridesRuns put: nil.
+	VMPrimitiveTextOverrides unload.
+	self assert: VMPrimitiveTextOverrides runsMinimum isNil.
+	self deny: (SessionManager default hasRegistered: VMPrimitiveTextOverrides name).
 	methods do: [ :each | each methodClass methodDict removeKey: each selector ].
 	self deny: (RunArray includesSelector: #copyReplaceRunsFrom:to:with:).
 	actual := blocks collect: [ :each | self snapshot: each value ] ] ensure: [
@@ -688,6 +729,7 @@ VMPrimitiveOverridesRunArrayTest >> testWithoutItsSupport [
 		VMPrimitiveTextOverrides initialize ].
 	self assert: actual sameAs: expected.
 	self assert: VMPrimitiveTextOverrides runsMinimum equals: VMPrimitiveTextOverrides runsMinimumOfThisVM.
+	self assert: (SessionManager default hasRegistered: VMPrimitiveTextOverrides name).
 	self assert: (RunArray includesSelector: #copyReplaceRunsFrom:to:with:)
 ]
 
@@ -751,4 +793,58 @@ VMPrimitiveOverridesRunArrayTest >> testResumedErrors [
 					       (self snapshot: receiver).
 					       count } ].
 				self assert: run value sameAs: (self pharo: run) ] ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesRunArrayTest >> changedCase: aChange at: entry start: start stop: stop replacement: replacementSpec [
+	"A copy of a receiver of 5 runs of 3 whose values record the comparisons, during which, when the log reaches entry, aChange is sent to the receiver: the outcome, the receiver's snapshot, what at: answers for each of its indexes and what it answers for a new RunArray of the receiver's runs and values, and the comparisons"
+
+	| context make receiver replacement outcome reads fresh |
+	context := {
+		           OrderedCollection new.
+		           nil.
+		           nil }.
+	make := [ :tag | VMPrimitiveOverridesLoggedValue tag: tag context: context ].
+	receiver := RunArray runs: #( 3 3 3 3 3 ) copy values: ((1 to: 5) collect: [ :index | make value: index ]).
+	replacement := RunArray runs: replacementSpec first copy values: (replacementSpec second collect: [ :tag | make value: tag ]).
+	context at: 2 put: receiver.
+	context at: 3 put: entry -> [ aChange value: receiver ].
+	outcome := self outcome: [ receiver copyReplaceFrom: start to: stop with: replacement ].
+	context at: 2 put: nil.
+	context at: 3 put: nil.
+	reads := [ :array | [ (1 to: array size) collect: [ :index | (array at: index) printString ] ] on: Error do: [ :error | error class name ] ].
+	fresh := RunArray runs: receiver runs copy values: receiver values copy.
+	^ {
+		  outcome printString.
+		  (self snapshot: receiver) printString.
+		  (reads value: receiver).
+		  (reads value: fresh).
+		  context first asArray }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesRunArrayTest >> testChangedDuringComparison [
+	"A value whose = changes the receiver during a comparison, through RunArray's own messages that hold new Arrays or empty the cache after them (at:put:, addFirst:, addLast:, removeAll, mapValues:, at:, a coalesce that merges nothing): the same answer, receiver and comparisons as with Pharo's code, during the first comparison (the rest is then Pharo's code) as during the second; and the receiver answers at: as a new RunArray of its runs and values does, so its cache holds"
+
+	| changes |
+	changes := {
+		           [ :receiver | receiver at: 8 put: #q ].
+		           [ :receiver | receiver at: receiver size put: #q ].
+		           [ :receiver | receiver at: 2 put: #q ].
+		           [ :receiver | receiver addFirst: #z ].
+		           [ :receiver | receiver addLast: #z ].
+		           [ :receiver | receiver addLast: (receiver at: receiver size) ].
+		           [ :receiver | receiver removeAll ].
+		           [ :receiver | receiver mapValues: [ :each | #m ] ].
+		           [ :receiver | receiver at: 13 ].
+		           [ :receiver | receiver coalesce ] }.
+	changes do: [ :change |
+		#( 1 2 3 4 5 ) do: [ :entry |
+			#( #( 4 6 ) #( 8 7 ) #( 7 9 ) #( 16 15 ) #( 13 15 ) #( 1 2 ) #( 1 0 ) #( 2 14 ) ) do: [ :indexes |
+				{ { #( 2 ). #( 9 ) }. { #( 2 ). #( 1 ) }. { #( 1 2 ). #( 2 3 ) }. { #( 1 ). #( 5 ) }. { #(). #() } } do: [ :replacement |
+					| case fast |
+					case := [ self changedCase: change at: entry start: indexes first stop: indexes second replacement: replacement ].
+					fast := case value.
+					self assert: fast equals: (self pharo: case).
+					self assert: (fast at: 3) equals: (fast at: 4) ] ] ] ]
 ]
