@@ -224,6 +224,8 @@ VMPrimitiveOverridesSubstringsTest >> testFastPath [
 	self assert: ('a,b' asWideString primSplitBytesBy: ',' inclusive: false) isNil.
 	self assert: VMPrimitiveOverrides strtokSetSize equals: (Smalltalk vm isRunningCogit ifTrue: [ 3 ] ifFalse: [ 1 ]).
 	self assert: (self pharo: [ VMPrimitiveOverrides strtokSetSize ]) equals: SmallInteger maxVal.
+	"no kept map: another set with the same characters would answer for this one"
+	VMPrimitiveOverrides classPool at: #SeparatorMaps put: nil.
 	set := CharacterSet newFrom: ',;'.
 	self pharo: [ self assert: ('a,b' substrings: set) equals: #( 'a' 'b' ) ].
 	self deny: (self keptMaps anySatisfy: [ :entry | entry first == set ]).
