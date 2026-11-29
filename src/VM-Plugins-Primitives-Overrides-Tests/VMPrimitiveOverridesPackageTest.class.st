@@ -152,7 +152,7 @@ VMPrimitiveOverridesPackageTest >> testChangesOfPackages [
 	"After each change of the packages, the answers are Pharo's: the index is dropped or not used"
 
 	| names packages foo zork other |
-	names := self namesFrom: self prefixNames , #( 'Quux' 'Foo-Quux' 'New' 'NEW-Tag' 'Renamed' ) random: (Random seed: 2026).
+	names := self namesFrom: self prefixNames , #( 'Quux' 'Foo-Quux' 'New' 'NEW-Tag' 'Quux-Tag' 'Renamed' ) random: (Random seed: 2026).
 	packages := organizer instVarNamed: #packages.
 	self change: [ organizer addPackage: 'Quux' ] names: names.
 	self change: [ organizer addPackage: 'Foo-Quux' ] names: names.
@@ -171,12 +171,17 @@ VMPrimitiveOverridesPackageTest >> testChangesOfPackages [
 	self change: [ zork name: 'New' ] names: names.
 	self assert: (self indexOf: organizer) isNil.
 	self change: [ zork name: 'Zork' ] names: names.
+	self assert: (self indexOf: organizer) notNil.
 	"changes of the dictionary that bypass the methods of the organizer: its size, then the dictionary itself"
 	other := Package named: 'Quux-Tag' organizer: organizer.
 	self change: [ packages at: #'Quux-Tag' put: other ] names: names.
+	self assert: (organizer packageMatchingExtensionName: 'quux-tag-x') == other.
 	self change: [ packages removeKey: #'Quux-Tag' ] names: names.
-	self change: [ organizer instVarNamed: #packages put: (packages copy at: #'NEW-Tag' put: other; yourself) ] names: names.
+	self assert: (organizer packageMatchingExtensionName: 'quux-tag-x') == (organizer packageNamed: 'Quux').
+	self change: [ organizer instVarNamed: #packages put: (packages copy removeKey: #Bar; at: #'NEW-Tag' put: other; yourself) ] names: names.
+	self assert: (organizer packageMatchingExtensionName: 'new-tag-x') == other.
 	self change: [ organizer instVarNamed: #packages put: packages ] names: names.
+	self assert: (self indexOf: organizer) notNil.
 	"a package registered twice under its name, then given another name: a key that is not the name of its package"
 	self change: [ organizer basicRegisterPackage: (Package named: 'Other' organizer: organizer); basicRegisterPackage: (Package named: 'Other' organizer: organizer) ] names: names.
 	self change: [ (organizer packageNamed: 'Other') name: 'NEW' ] names: names.
@@ -234,6 +239,27 @@ VMPrimitiveOverridesPackageTest >> testImageNames [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testIndexBuiltAtSecondLookup [
+	"After a change of the packages, Pharo's code answers the first lookup of a name that is not the name of a package, and the second one builds the index; a lookup of the name of a package, or with VMPrimitiveOverrides hidden, does not count"
+
+	organizer addPackage: 'Quux'.
+	self assert: (self indexOf: organizer) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'Quux') == (organizer packageNamed: 'Quux').
+	self pharo: [ organizer packageMatchingExtensionName: 'quux-x' ].
+	self assert: (self indexOf: organizer) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
+	self assert: (self indexOf: organizer) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'quux-y') == (organizer packageNamed: 'Quux').
+	self assert: (self indexOf: organizer) notNil.
+	organizer removePackage: 'Quux'.
+	self assert: (self indexOf: organizer) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'quux-x') isNil.
+	self assert: (self indexOf: organizer) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'quux-x') isNil.
+	self assert: (self indexOf: organizer) notNil
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesPackageTest >> testLatin1Names [
 	"Names with characters of Latin-1, which CaseInsensitiveOrder maps as the comparisons do; and WideStrings, which Pharo's code answers"
 
@@ -245,6 +271,24 @@ VMPrimitiveOverridesPackageTest >> testLatin1Names [
 	names add: 'Café-Ω'; add: 'Ω'; add: 'µ-Units-Ω'.
 	self assertSameAnswersFor: names asArray in: organizer.
 	self assert: (self indexOf: organizer) notNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testMethodChangeDropsIndex [
+	"A method that drops the index, compiled again (here with its own source), drops it: the new method may not"
+
+	#( #basicRegisterPackage: #basicUnregisterPackage: ) do: [ :selector |
+		| method |
+		self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' ) in: organizer.
+		self assert: (self indexOf: organizer) notNil.
+		method := PackageOrganizer >> selector.
+		PackageOrganizer compile: method sourceCode classified: method protocolName.
+		self assert: (self indexOf: organizer) isNil ].
+	self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' ) in: organizer.
+	self assert: (self indexOf: organizer) notNil.
+	Package compile: (Package >> #name:) sourceCode classified: (Package >> #name:) protocolName.
+	self assert: (self indexOf: organizer) isNil.
+	self assert: VMPrimitiveOverrides packageIndexHooksArePresent
 ]
 
 { #category : 'tests' }

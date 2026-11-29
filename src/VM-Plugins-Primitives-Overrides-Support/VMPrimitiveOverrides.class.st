@@ -797,8 +797,9 @@ VMPrimitiveOverrides class >> packageMatchingExtensionName: aString in: packages
 
 { #category : 'packages' }
 VMPrimitiveOverrides class >> packageRenamed: aPackage [
-	"Sent by Package>>#name: before it changes the name of aPackage: the index of the names is dropped when aPackage is in the dictionary it was built from, under its name"
+	"Sent by Package>>#name: before it changes the name of aPackage: the index of the names is dropped when aPackage is in the dictionary it was built from, under its name, and when the index could not be built (the new name may make the keys the names of their packages again)"
 
+	PackageIndex == false ifTrue: [ ^ self flushPackageIndex ].
 	PackageIndexPackages ifNotNil: [ :packages | (packages at: aPackage name ifAbsent: [ nil ]) == aPackage ifTrue: [ self flushPackageIndex ] ]
 ]
 
