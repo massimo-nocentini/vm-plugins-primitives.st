@@ -1,5 +1,5 @@
 "
-I check the override of `PackageOrganizer>>#packageMatchingExtensionName:`, which looks names up in an index of the names of the packages (`VMPrimitiveOverrides class>>#packageMatchingExtensionName:in:`), and the overrides that drop the index (`PackageOrganizer>>#basicRegisterPackage:`, `#basicUnregisterPackage:`, `Package>>#name:`). Every answer must be the very package, or nil, or the class of the error, that Pharo's code answers with `VMPrimitiveOverrides hidden: true`, each name asked twice, so that the second answer comes from the index when the first one built it: for the categories of the classes of the image and its extension protocols (with and without their `*`), for names made from the names of the packages (other cases, a `-` and parts after it, a `*` or a `-` before, a character more or less) and for random names; in organizers of my own (`PackageOrganizer new`, whose environment is a `VMPrimitiveOverridesEnvironment`) whose packages have names with common prefixes, names that differ only in their case, an empty name, names with characters of Latin-1; and after each change of their packages: added, removed, renamed, registered and unregistered, a registered package given another name by `Package>>#name:`, a package replaced under its name, and changes of the dictionary of packages that bypass these methods. No plugin is needed.
+I check the override of `PackageOrganizer>>#packageMatchingExtensionName:`, which looks names up in an index of the names of the packages (`VMPrimitivePackageOverrides class>>#packageMatchingExtensionName:in:`), and the overrides that keep the index up to date or drop it (`PackageOrganizer>>#basicRegisterPackage:`, `#basicUnregisterPackage:`, `Package>>#name:`). Every answer must be the very package, or nil, or the class of the error, that Pharo's code answers with `VMPrimitiveOverrides hidden: true`, each name asked twice, so that the second answer comes from the index when the first one built it: for the categories of the classes of the image and its extension protocols (with and without their `*`), for names made from the names of the packages (other cases, a `-` and parts after it, a `*` or a `-` before, a character more or less) and for random names; in organizers of my own (`PackageOrganizer new`, whose environment is a `VMPrimitiveOverridesEnvironment`) whose packages have names with common prefixes, names that differ only in their case, an empty name, names with characters of Latin-1; and after each change of their packages: added, removed, renamed, registered and unregistered, a registered package given another name by `Package>>#name:`, a package replaced under its name, and changes of the dictionary of packages that bypass these methods, or made while those methods are not the overrides (compiled without announcements). I also check that the index is kept up to date across changes instead of being built again, that it keeps no organizer alive, that the switch `VMPrimitivePackageOverridesActive` follows `VMPrimitiveOverrides hidden:` and becomes nil when `VMPrimitivePackageOverrides` is removed, and that these packages need nothing of the other packages of the repository but `VMPrimitiveOverrides class>>#hidden`, so that loading an older version of those leaves them working. No plugin is needed.
 "
 Class {
 	#name : 'VMPrimitiveOverridesPackageTest',
@@ -47,9 +47,10 @@ VMPrimitiveOverridesPackageTest >> indexOf: anOrganizer [
 	"The index of the names of the packages of anOrganizer, or nil"
 
 	| pool |
-	pool := VMPrimitiveOverrides classPool.
-	^ (pool at: #PackageIndexPackages) == (anOrganizer instVarNamed: #packages) ifTrue: [
-		  (pool at: #PackageIndex) ifNotNil: [ :index | index == false ifFalse: [ index ] ] ]
+	pool := VMPrimitivePackageOverrides classPool.
+	^ (pool at: #Packages) ifNotNil: [ :weak |
+		  (weak at: 1) == (anOrganizer instVarNamed: #packages) ifTrue: [
+			  (pool at: #Index) ifNotNil: [ :index | index == false ifFalse: [ index ] ] ] ]
 ]
 
 { #category : 'helpers' }
@@ -113,6 +114,14 @@ VMPrimitiveOverridesPackageTest >> pharo: aBlock [
 ]
 
 { #category : 'helpers' }
+VMPrimitiveOverridesPackageTest >> put: aMethod at: selector [
+	"aMethod becomes the method of PackageOrganizer for selector, without announcements and without a change of the sources, as compileSilently: would install it"
+
+	PackageOrganizer methodDict at: selector put: aMethod.
+	selector flushCache
+]
+
+{ #category : 'helpers' }
 VMPrimitiveOverridesPackageTest >> prefixNames [
 
 	^ #( 'Foo' 'Foo-Bar' 'Foo-Bar-Baz' 'Foo-Barx' 'FooBar' 'Fo' 'Bar' 'Bar-Foo' 'Kernel' 'Kernel-Tests' 'Kernel-Tests-Extras' 'K' 'K-K' 'A-B-C-D-E' 'A-B' 'A' 'Zork-' 'Zork' )
@@ -128,7 +137,7 @@ VMPrimitiveOverridesPackageTest >> setUp [
 { #category : 'running' }
 VMPrimitiveOverridesPackageTest >> tearDown [
 
-	VMPrimitiveOverrides flushPackageIndex.
+	VMPrimitivePackageOverrides flush.
 	super tearDown
 ]
 
@@ -141,10 +150,10 @@ VMPrimitiveOverridesPackageTest >> testAmbiguousNames [
 	names := self namesFrom: #( 'Foo' 'Foo-Bar' 'Foo-Bar-Baz' 'Bar' 'Qux' 'Qux-Quux' 'Zork' ) random: (Random seed: 1129).
 	self assertSameAnswersFor: names in: organizer.
 	self assert: (self indexOf: organizer) notNil.
-	self assert: (VMPrimitiveOverrides packageMatchingExtensionName: 'foo' in: (organizer instVarNamed: #packages)) == VMPrimitiveOverrides.
-	self assert: (VMPrimitiveOverrides packageMatchingExtensionName: 'qux-quux-x' in: (organizer instVarNamed: #packages)) == VMPrimitiveOverrides.
-	self assert: (VMPrimitiveOverrides packageMatchingExtensionName: 'bar-x' in: (organizer instVarNamed: #packages)) == (organizer packageNamed: #Bar).
-	self assert: (VMPrimitiveOverrides packageMatchingExtensionName: 'foo-bar-baz-x' in: (organizer instVarNamed: #packages)) == (organizer packageNamed: #'Foo-Bar-Baz')
+	self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'foo' in: (organizer instVarNamed: #packages)) == VMPrimitivePackageOverrides.
+	self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'qux-quux-x' in: (organizer instVarNamed: #packages)) == VMPrimitivePackageOverrides.
+	self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'bar-x' in: (organizer instVarNamed: #packages)) == (organizer packageNamed: #Bar).
+	self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'foo-bar-baz-x' in: (organizer instVarNamed: #packages)) == (organizer packageNamed: #'Foo-Bar-Baz')
 ]
 
 { #category : 'tests' }
@@ -204,14 +213,14 @@ VMPrimitiveOverridesPackageTest >> testEmptyName [
 
 { #category : 'tests' }
 VMPrimitiveOverridesPackageTest >> testHooks [
-	"The methods that drop the index are the overrides, and the index is built from them; the lookups of the methods of classes keep their checks"
+	"The methods that keep the index up to date are the overrides, in the packages of the lookup of packages, and the index is built from them; the lookups of the methods of classes keep their checks"
 
-	self assert: VMPrimitiveOverrides packageIndexHooksArePresent.
-	self assert: (PackageOrganizer >> #packageMatchingExtensionName:) package name equals: 'VM-Plugins-Primitives-Overrides'.
-	self assert: (PackageOrganizer >> #basicRegisterPackage:) package name equals: 'VM-Plugins-Primitives-Overrides'.
-	self assert: (PackageOrganizer >> #basicUnregisterPackage:) package name equals: 'VM-Plugins-Primitives-Overrides'.
-	self assert: ((Package >> #name:) package name beginsWith: 'VM-Plugins-Primitives-Overrides-Pharo1').
-	self assert: (VMPrimitiveOverrides packageIndexHookSelectors allSatisfy: [ :each | (PackageOrganizer includesSelector: each) or: [ Package includesSelector: each ] ]).
+	self assert: (VMPrimitivePackageOverrides hooksAreOverrides: VMPrimitivePackageOverrides hooks).
+	self assert: (PackageOrganizer >> #packageMatchingExtensionName:) package name equals: 'VM-Plugins-Primitives-Overrides-Packages'.
+	self assert: (PackageOrganizer >> #basicRegisterPackage:) package name equals: 'VM-Plugins-Primitives-Overrides-Packages'.
+	self assert: (PackageOrganizer >> #basicUnregisterPackage:) package name equals: 'VM-Plugins-Primitives-Overrides-Packages'.
+	self assert: ((Package >> #name:) package name beginsWith: 'VM-Plugins-Primitives-Overrides-Packages-Pharo1').
+	self assert: (VMPrimitivePackageOverrides hookSelectors allSatisfy: [ :each | (PackageOrganizer includesSelector: each) or: [ Package includesSelector: each ] ]).
 	VMPrimitiveOverrides hasLookup ifTrue: [ self assert: VMPrimitiveOverrides lookupChecks notNil ]
 ]
 
@@ -240,8 +249,9 @@ VMPrimitiveOverridesPackageTest >> testImageNames [
 
 { #category : 'tests' }
 VMPrimitiveOverridesPackageTest >> testIndexBuiltAtSecondLookup [
-	"After a change of the packages, Pharo's code answers the first lookup of a name that is not the name of a package, and the second one builds the index; a lookup of the name of a package, or with VMPrimitiveOverrides hidden, does not count"
+	"Pharo's code answers the first lookup in an organizer of a name that is not the name of a package, and the second one builds the index; a lookup of the name of a package, or with VMPrimitiveOverrides hidden, does not count. The index is then kept up to date when packages are added and removed. A lookup in another organizer leaves it, and the second lookup after it builds it again"
 
+	| index other |
 	organizer addPackage: 'Quux'.
 	self assert: (self indexOf: organizer) isNil.
 	self assert: (organizer packageMatchingExtensionName: 'Quux') == (organizer packageNamed: 'Quux').
@@ -249,14 +259,25 @@ VMPrimitiveOverridesPackageTest >> testIndexBuiltAtSecondLookup [
 	self assert: (self indexOf: organizer) isNil.
 	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
 	self assert: (self indexOf: organizer) isNil.
+	organizer addPackage: 'Quux2'.
 	self assert: (organizer packageMatchingExtensionName: 'quux-y') == (organizer packageNamed: 'Quux').
-	self assert: (self indexOf: organizer) notNil.
+	index := self indexOf: organizer.
+	self assert: index notNil.
 	organizer removePackage: 'Quux'.
-	self assert: (self indexOf: organizer) isNil.
+	self assert: (self indexOf: organizer) == index.
 	self assert: (organizer packageMatchingExtensionName: 'quux-x') isNil.
+	organizer addPackage: 'Quux'.
+	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
+	self assert: (self indexOf: organizer) == index.
+	other := self organizerWith: #( 'Quux' ).
+	self assert: (other packageMatchingExtensionName: 'quux-x') == (other packageNamed: 'Quux').
 	self assert: (self indexOf: organizer) isNil.
-	self assert: (organizer packageMatchingExtensionName: 'quux-x') isNil.
-	self assert: (self indexOf: organizer) notNil
+	self assert: (self indexOf: other) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
+	self assert: (self indexOf: organizer) isNil.
+	self assert: (organizer packageMatchingExtensionName: 'quux-x') == (organizer packageNamed: 'Quux').
+	self deny: (self indexOf: organizer) isNil.
+	self deny: (self indexOf: organizer) == index
 ]
 
 { #category : 'tests' }
@@ -275,20 +296,24 @@ VMPrimitiveOverridesPackageTest >> testLatin1Names [
 
 { #category : 'tests' }
 VMPrimitiveOverridesPackageTest >> testMethodChangeDropsIndex [
-	"A method that drops the index, compiled again (here with its own source), drops it: the new method may not"
+	"A method that keeps the index up to date, compiled again (here with its own source), makes the next lookup build the index again: the new method may not keep it"
 
 	#( #basicRegisterPackage: #basicUnregisterPackage: ) do: [ :selector |
-		| method |
+		| method index |
 		self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' ) in: organizer.
-		self assert: (self indexOf: organizer) notNil.
+		index := self indexOf: organizer.
+		self assert: index notNil.
 		method := PackageOrganizer >> selector.
 		PackageOrganizer compile: method sourceCode classified: method protocolName.
-		self assert: (self indexOf: organizer) isNil ].
+		self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' ) in: organizer.
+		self deny: (self indexOf: organizer) isNil.
+		self deny: (self indexOf: organizer) == index ].
 	self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' ) in: organizer.
 	self assert: (self indexOf: organizer) notNil.
 	Package compile: (Package >> #name:) sourceCode classified: (Package >> #name:) protocolName.
-	self assert: (self indexOf: organizer) isNil.
-	self assert: VMPrimitiveOverrides packageIndexHooksArePresent
+	self assert: (organizer packageMatchingExtensionName: 'foo-x') == (organizer packageNamed: 'Foo').
+	self assert: (VMPrimitivePackageOverrides hooksAreOverrides: VMPrimitivePackageOverrides hooks).
+	self assert: VMPrimitivePackageOverrides hooksAreUnchanged
 ]
 
 { #category : 'tests' }
@@ -326,4 +351,154 @@ VMPrimitiveOverridesPackageTest >> testTwoOrganizers [
 	names do: [ :each |
 		self assert: (self answerOf: each in: organizer) == (self pharo: [ self answerOf: each in: organizer ]).
 		self assert: (self answerOf: each in: default) == (self pharo: [ self answerOf: each in: default ]) ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesPackageTest >> overridesOfPackages [
+	"The overrides of the lookup of packages of this image"
+
+	^ {
+		  (PackageOrganizer >> #packageMatchingExtensionName:).
+		  (PackageOrganizer >> #basicRegisterPackage:).
+		  (PackageOrganizer >> #basicUnregisterPackage:).
+		  (Package >> #name:) }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testHooksChangedSilently [
+	"PackageOrganizer>>#basicRegisterPackage: and #basicUnregisterPackage: replaced by Pharo's code without announcements (as compileSilently: does), then a package renamed, which leaves the size of the dictionary as it was: the index is not used, and the answers are Pharo's; with the overrides back, the index is built again"
+
+	| names register unregister |
+	names := self namesFrom: #( 'Kernel' 'Renamed' 'Foo' ) random: (Random seed: 5).
+	self assertSameAnswersFor: names in: organizer.
+	self assert: (self indexOf: organizer) notNil.
+	register := PackageOrganizer >> #basicRegisterPackage:.
+	unregister := PackageOrganizer >> #basicUnregisterPackage:.
+	[
+	self put: (PackageOrganizer compiler compile: 'basicRegisterPackage: aPackage
+	^ packages at: aPackage name asSymbol put: aPackage') at: #basicRegisterPackage:.
+	self put: (PackageOrganizer compiler compile: 'basicUnregisterPackage: aPackage
+	^ packages removeKey: aPackage name ifAbsent: [  ]') at: #basicUnregisterPackage:.
+	self deny: VMPrimitivePackageOverrides hooksAreUnchanged.
+	organizer renamePackage: 'Kernel' to: 'Renamed'.
+	self assertSameAnswersFor: names in: organizer.
+	self assert: (self indexOf: organizer) isNil ] ensure: [
+		self put: register at: #basicRegisterPackage:.
+		self put: unregister at: #basicUnregisterPackage: ].
+	self assert: (PackageOrganizer >> #basicRegisterPackage:) == register.
+	self assertSameAnswersFor: names in: organizer.
+	self assert: (self indexOf: organizer) notNil.
+	organizer renamePackage: 'Renamed' to: 'Kernel'.
+	self assertSameAnswersFor: names in: organizer.
+	self assert: (self indexOf: organizer) notNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testIndexKeptUpToDate [
+	"Packages added, removed, renamed, registered and unregistered, also with names that differ only in their case from others and packages replaced under their name: the index is updated, not built again, and the answers are Pharo's"
+
+	| names index packages |
+	names := self namesFrom: self prefixNames , #( 'Quux' 'QUUX' 'Foo-Quux' 'FOO-quux' 'Renamed' 'Kernel-tests' ) random: (Random seed: 99).
+	packages := organizer instVarNamed: #packages.
+	self assertSameAnswersFor: names in: organizer.
+	index := self indexOf: organizer.
+	self assert: index notNil.
+	{
+		[ organizer addPackage: 'Quux' ].
+		[
+		organizer basicRegisterPackage: (Package named: 'QUUX' organizer: organizer).
+		self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'quux-x' in: packages) == VMPrimitivePackageOverrides ].
+		[ organizer addPackage: 'Foo-Quux' ].
+		[ organizer basicRegisterPackage: (Package named: 'FOO-quux' organizer: organizer) ].
+		[ organizer basicRegisterPackage: (Package named: 'Kernel-tests' organizer: organizer) ].
+		[
+		organizer basicUnregisterPackage: (organizer packageNamed: #QUUX).
+		self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'quux-x' in: packages) == (organizer packageNamed: #Quux) ].
+		[ organizer removePackage: 'Kernel-Tests' ].
+		[ organizer renamePackage: 'Foo-Bar' to: 'Renamed' ].
+		[ organizer renamePackage: 'Renamed' to: 'Foo-Bar' ].
+		[ organizer basicRegisterPackage: (Package named: 'Foo' organizer: organizer) ].
+		[ organizer basicUnregisterPackage: (Package named: 'Absent' organizer: organizer) ].
+		[
+		organizer
+			basicUnregisterPackage: (organizer packageNamed: #'FOO-quux');
+			basicUnregisterPackage: (organizer packageNamed: #'Foo-Quux').
+		self assert: (VMPrimitivePackageOverrides packageMatchingExtensionName: 'foo-quux-x' in: packages) == (organizer packageNamed: #Foo) ].
+		[ organizer removePackage: 'Quux' ] } do: [ :change |
+		change value.
+		self assertSameAnswersFor: names in: organizer.
+		self assert: (self indexOf: organizer) == index ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testNoOrganizerKept [
+	"The index holds names only, and its dictionary in a WeakArray: an organizer whose index was built is collected once nothing else refers to it, as with Pharo's code"
+
+	| weak |
+	weak := WeakArray with: (self organizerWith: self prefixNames).
+	self assertSameAnswersFor: #( 'foo-x' 'kernel-tests-x' 'Zork-' 'zork' ) in: (weak at: 1).
+	self assert: (self indexOf: (weak at: 1)) notNil.
+	Smalltalk garbageCollect.
+	self assert: (weak at: 1) isNil
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testPackagesStandAlone [
+	"The overrides of the lookup of packages and the methods they send are in packages of their own, which no older version of BaselineOfVMPluginsPrimitives names, and need nothing of the other packages of the repository but VMPrimitiveOverrides class>>#hidden: loading an older version of those (which removes what it does not have) leaves packages working"
+
+	| ownPackages otherPackages |
+	ownPackages := PackageOrganizer default packages select: [ :package | package name beginsWith: 'VM-Plugins-Primitives-Overrides-Packages' ].
+	self assert: ownPackages size equals: 3.
+	otherPackages := PackageOrganizer default packages select: [ :package |
+		                 (package name beginsWith: 'VM-Plugins-Primitives') and: [ (ownPackages includes: package) not ] ].
+	self overridesOfPackages do: [ :method | self assert: (ownPackages includes: method package) ].
+	ownPackages do: [ :package |
+		package methods do: [ :method |
+			"the messages sent: none is implemented only by the other packages of the repository"
+			method messages do: [ :selector |
+				| implementors |
+				implementors := selector implementors.
+				(implementors notEmpty and: [ implementors allSatisfy: [ :each | otherPackages includes: each package ] ]) ifTrue: [
+					self
+						assert: (selector == #hidden and: [ method methodClass == VMPrimitivePackageOverrides class ])
+						description: method printString , ' sends ' , selector printString , ', which only the other packages implement' ] ].
+			"the classes referred to: none is of the other packages but VMPrimitiveOverrides, for #hidden"
+			method literals do: [ :literal |
+				(literal isVariableBinding and: [ literal value isClass and: [ otherPackages includes: literal value package ] ]) ifTrue: [
+					self
+						assert: (literal value == VMPrimitiveOverrides and: [ method selector == #initialize ])
+						description: method printString , ' refers to ' , literal value name ] ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesPackageTest >> testSwitch [
+	"The overrides read the global variable VMPrimitivePackageOverridesActive, without a message (VMPrimitivePackageOverrides class>>#active answers it): it follows VMPrimitiveOverrides class>>#hidden:, VMPrimitivePackageOverrides class>>#initialize sets it and drops the index, and #unload, sent when the class is removed, makes it nil. While it is nil the overrides run Pharo's code and keep nothing up to date"
+
+	VMPrimitiveOverrides hidden: true.
+	self assert: VMPrimitivePackageOverrides active equals: false.
+	VMPrimitiveOverrides hidden: false.
+	self assert: VMPrimitivePackageOverrides active equals: true.
+	self assertSameAnswersFor: #( 'foo-x' 'kernel-x' 'renamed-x' ) in: organizer.
+	self assert: (self indexOf: organizer) notNil.
+	[
+	VMPrimitivePackageOverrides unload.
+	self assert: VMPrimitivePackageOverrides active isNil.
+	self assert: (Smalltalk globals includesKey: #VMPrimitivePackageOverridesActive).
+	organizer renamePackage: 'Kernel' to: 'Renamed'.
+	self assert: (organizer packageMatchingExtensionName: 'renamed-x') == (organizer packageNamed: 'Renamed').
+	self assert: (organizer packageMatchingExtensionName: 'kernel-x') isNil.
+	VMPrimitivePackageOverrides initialize.
+	self assert: VMPrimitivePackageOverrides active equals: true.
+	self assertSameAnswersFor: #( 'foo-x' 'kernel-x' 'renamed-x' ) in: organizer.
+	self assert: (organizer packageMatchingExtensionName: 'renamed-x') == (organizer packageNamed: 'Renamed').
+	VMPrimitiveOverrides hidden: true.
+	VMPrimitivePackageOverrides
+		unload;
+		initialize.
+	self assert: VMPrimitivePackageOverrides active equals: false ] ensure: [ VMPrimitiveOverrides hidden: false ].
+	self assert: VMPrimitivePackageOverrides active equals: true.
+	"each override reads the variable, and sends no message to read the switch"
+	self overridesOfPackages do: [ :method |
+		self assert: (method literals identityIncludes: (Smalltalk globals associationAt: #VMPrimitivePackageOverridesActive)).
+		self deny: (method messages includes: #active) ]
 ]

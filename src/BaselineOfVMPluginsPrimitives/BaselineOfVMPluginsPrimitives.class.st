@@ -8,6 +8,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Overrides` (group `Overrides`, opt-in, not in `default`): overrides of methods of Pharo (sorting, Zinc's base64, MD5, integer printing, the ZipPlugin's methods, MatrixTransform2x3, SHA-256, the gcd of LargeIntegers, canUnderstand: and allImplementorsOf:, the preambles of the sources, and the regex matcher, without a primitive) that try primitives of the VM first, or read from the buffer they have, and run Pharo's code otherwise, with the same answers; it requires `VM-Plugins-Primitives-Overrides-Support` (`VMPrimitiveOverrides` and the new methods the overrides send), loaded first, so that each override works as soon as it is compiled (the compiler itself prints integers and sorts);
 - `VM-Plugins-Primitives-Overrides-Pharo12` (Pharo 12 and 13) and `VM-Plugins-Primitives-Overrides-Pharo14` (Pharo 14 and later) (group `Overrides` too, the one of the image's version): the overrides whose Pharo code differs between them: the loop of `ChunkReadStream`, `#basicNextChunk` in Pharo 12 and 13, `#next` in Pharo 14 and later, and `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` (behind `sourceCode` and `timeStamp`) of `SourceFileArray` in Pharo 12 and 13, of `FilesSourcesManager` in Pharo 14 and later;
 - `VM-Plugins-Primitives-Overrides-Dates-Support` and `VM-Plugins-Primitives-Overrides-Dates` (group `Overrides` too): `VMPrimitiveDateOverrides` and the methods the overrides of dates send, then the overrides of `DateAndTime>>#+` and `#dayMonthYearDo:`; `VM-Plugins-Primitives-Overrides-Dates-Pharo12` (Pharo 12) and `-Dates-Pharo13` (13 and later): `Date>>#addMonths:`; `-Dates-Pharo12to13` (Pharo 12 and 13) and `-Dates-Pharo14` (14 and later): `Timespan>>#-`, `Date>>#addDays:` and, in Pharo 12 and 13, `DateAndTime>>#-`. They are packages of their own so that loading an older version of this baseline, which has none of them, leaves them as they are;
+- `VM-Plugins-Primitives-Overrides-Packages-Support` and `VM-Plugins-Primitives-Overrides-Packages` (group `Overrides` too): `VMPrimitivePackageOverrides` and the methods that the overrides of the lookup of packages send, then `PackageOrganizer>>#packageMatchingExtensionName:`, `#basicRegisterPackage:` and `#basicUnregisterPackage:`; `-Packages-Pharo12` (Pharo 12 and 13) and `-Packages-Pharo14` (14 and later): `Package>>#name:`. Packages of their own too, for the same reason;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -51,15 +52,19 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Dates'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Dates-Support' ) ];
+			package: 'VM-Plugins-Primitives-Overrides-Packages-Support'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
+			package: 'VM-Plugins-Primitives-Overrides-Packages'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Packages-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
-			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' ) ].
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-Packages' ) ].
 		spec
 			group: 'Core' with: #( 'VM-Plugins-Primitives' );
 			group: 'Tests' with: #( 'VM-Plugins-Primitives-Tests' );
 			group: 'Cairo' with: #( 'VM-Plugins-Primitives-Cairo' );
 			group: 'CairoTests' with: #( 'VM-Plugins-Primitives-Cairo-Tests' );
 			group: 'CairoBenchmarks' with: #( 'VM-Plugins-Primitives-Cairo-Benchmarks' );
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' );
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-Packages' );
 			group: 'OverridesTests' with: #( 'VM-Plugins-Primitives-Overrides-Tests' );
 			group: 'default' with: #( 'Core' 'Tests' ).
 		spec postLoadDoIt: #overridesPostLoad ].
@@ -94,7 +99,18 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 		spec
 			package: 'VM-Plugins-Primitives-Overrides-Dates-Pharo14'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Dates-Support' ) ];
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Dates-Pharo14' ) ]
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Dates-Pharo14' ) ].
+	"Package>>#name: sanitizes the name in Pharo 14 and later"
+	spec for: #( #'pharo12.x' #'pharo13.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-Packages-Pharo12'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Packages-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Packages-Pharo12' ) ].
+	spec for: #( #'pharo14.x' #'pharo15.x' #'pharo16.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-Packages-Pharo14'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Packages-Support' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Packages-Pharo14' ) ]
 ]
 
 { #category : 'doits' }
