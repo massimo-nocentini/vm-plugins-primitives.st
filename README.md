@@ -201,25 +201,25 @@ Metacello new
 | `respondsTo:` and `canUnderstand:` of the 21,961 subclasses of Object | 72 → 39 | 183 → 72.5 |
 | `allImplementorsOf:` of `#printOn:`, `#initialize`, `#=` and `#ifEmpty:` | 27 → 11.5 | 65 → 17.5 |
 | 100,000 `respondsTo: #asDateAndTime` of SmallIntegers | 61 → 29.5 | 294 → 56.5 |
-| csv: 2,000 lines of 3 fields split by `substrings: ','`, the first read by `asNumber` (median of 7 runs natively, 5 in node, the images one after the other) | 5.06 → 2.67 | 13.4 → 7.0 |
-| `substrings: ','` of 2,000 lines of 4 fields | 4.94 → 2.63 | 13.5 → 7.1 |
-| `substrings` (`CSSeparators`) of 2,000 lines of 6 words | 2.16 → 1.44 | 9.8 → 3.8 |
-| `substrings` of 2,000 time stamps (`'mn 11/29/2026 18:42'`) | 2.27 → 1.73 | 8.9 → 4.5 |
+| csv: 2,000 lines of 3 fields split by `substrings: ','`, the first read by `asNumber` (median of 7 runs natively, 5 in node, the images one after the other) | 5.05 → 2.66 | 13.3 → 7.0 |
+| `substrings: ','` of 2,000 lines of 4 fields | 4.92 → 2.58 | 13.3 → 7.1 |
+| `substrings` (`CSSeparators`) of 2,000 lines of 6 words | 2.14 → 1.42 | 9.8 → 3.85 |
+| `substrings` of 2,000 time stamps (`'mn 11/29/2026 18:42'`) | 2.23 → 1.74 | 8.8 → 4.5 |
 | `substrings: ','` of a line of 2,000 fields | 1.09 → 0.43 | 2.6 → 1.0 |
-| 2,000 `'ab' substrings: ','` | 0.68 → 0.35 | 2.05 → 0.87 |
-| `substrings: #( $, )` of 2,000 lines | 2.10 → 1.39 | 7.6 → 3.65 |
-| the keyword selectors of Object and String split by `#( $: )` (as `ReMethodSelectorKeywordCasingRule` does) | 0.54 → 0.28 | 2.25 → 0.96 |
-| 2,000 lines split by `substrings`, each word by `substrings: (CharacterSet with: $=)` | 5.8 → 5.2 | 23.2 → 12.6 |
-| 2,000 lines split by two CharacterSets in turn (Pharo's code on Cog) | 1.98 → 2.11 | 8.3 → 3.85 |
-| 2,000 lines split by 6 CharacterSets in turn | 1.95 → 2.10 | 8.2 → 4.6 |
-| 2,000 lines split by 12 CharacterSets in turn | 1.96 → 2.08 | 8.15 → 5.1 |
-| 2,000 lines split by `CharacterSet separators`, a new set per line | 4.15 → 4.37 | 15.7 → 12.3 |
-| 2,000 lines split by 2,000 CharacterSets of different maps | 2.59 → 2.70 | 10.2 → 7.9 |
-| 2,000 `'ab c'` split by 12 CharacterSets in turn | 0.66 → 0.71 | 2.8 → 2.9 |
-| `substrings` of 2,000 strings of 0 to 2 characters (`'a'`, `'ab'`, `' a'`, `''`) | 0.456 → 0.502 | 1.69 → 1.71 |
-| 2,000 `'' substrings: ','` | 0.26 → 0.12 | 0.99 → 0.54 |
-| `substrings: ','` of 2,000 WideStrings (Pharo's code, after the comparisons of classes) | 2.64 → 2.68 | 9.4 → 9.45 |
-| `substrings: (String crlf)` of 32 MB of 400,000 lines (Pharo's code → the override in the same image; the primitive alone failed on it for want of memory) | 2,366 → 196 | 4,822 → 229 |
+| 2,000 `'ab' substrings: ','` | 0.68 → 0.36 | 2.0 → 0.87 |
+| `substrings: #( $, )` of 2,000 lines | 2.08 → 1.40 | 7.6 → 3.9 |
+| the keyword selectors of Object and String split by `#( $: )` (as `ReMethodSelectorKeywordCasingRule` does) | 0.535 → 0.29 | 2.23 → 1.0 |
+| 2,000 lines split by `substrings`, each word by `substrings: (CharacterSet with: $=)` | 5.7 → 5.0 | 23.2 → 14.0 |
+| 2,000 lines split by two CharacterSets in turn (`substringsReadingMap:` on Cog) | 1.96 → 1.70 | 8.3 → 3.95 |
+| 2,000 lines split by 6 CharacterSets in turn | 1.94 → 1.68 | 8.2 → 4.7 |
+| 2,000 lines split by 12 CharacterSets in turn | 1.94 → 1.67 | 8.2 → 5.15 |
+| 2,000 lines split by `CharacterSet separators`, a new set per line | 4.07 → 3.81 | 15.7 → 12.3 |
+| 2,000 lines split by 2,000 CharacterSets of different maps | 2.53 → 2.24 | 10.1 → 8.0 |
+| 2,000 `'ab c'` split by 12 CharacterSets in turn | 0.66 → 0.52 | 2.8 → 2.2 |
+| `substrings` of 2,000 strings of 0 to 2 characters (`'a'`, `'ab'`, `' a'`, `''`) | 0.45 → 0.34 | 1.68 → 1.36 |
+| 2,000 `'' substrings: ','` | 0.25 → 0.11 | 0.99 → 0.48 |
+| `substrings: ','` of 2,000 WideStrings (`substringsByIncludes:`) | 2.61 → 2.58 | 9.3 → 9.1 |
+| `substrings: (String crlf)` of 32 MB of 400,000 lines (Pharo's code → the override in the same image; the primitive alone failed on it for want of memory) | 2,335 → 197 | 4,791 → 236 |
 | 2,000 Date subtractions (`Timespan>>#-` asks `respondsTo:`; measured without the overrides of dates, whose shortcut answers most operands without it) | 2.5 → 2.25 | 7.9 → 6.45 |
 
 - **The arithmetic of dates** in Pharo 12 and 13, where `DateAndTime>>#-` asks `respondsTo:` too (Cog, then node, for Pharo 12): dates 4.0 → 1.3 and 12.3 → 4.3 ms, dateArith 101 → 64 and 218 → 127 ms (`addMonths:` of Pharo 12 still reads the local offset, 1.2 µs on Cog), dateTime 118 → 49 and 375 → 200 ms. What still runs Pharo's code after a few tests costs what it costs, or less (Pharo's code there sends the other overrides): `addDays:` of days out of its range or counts that are not SmallIntegers (0.82 to 1.0 times Pharo's time, per process), subtractions of Floats, Fractions, ScaledDecimals and LargeIntegers in Pharo 14 and 15 (0.95 to 1.0); in Pharo 12 and 13 these subtractions take 0.4 to 0.8 times Pharo's time, strings 0.95 to 0.97, `+` of a Date, a Month, a Fraction or a proxy 0.6 to 0.87 times, and `addMonths:` of LargeInteger counts 0.75 to 0.88 times. The reads of midnights take 0.96 to 0.99 times Pharo's time on Cog and 0.93 to 0.98 in node. The printing of Dates is unchanged by these overrides: what makes it faster is the printing of integers above.
