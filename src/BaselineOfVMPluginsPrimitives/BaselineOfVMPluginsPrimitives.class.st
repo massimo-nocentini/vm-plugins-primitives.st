@@ -9,7 +9,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Overrides-Pharo12` (Pharo 12 and 13) and `VM-Plugins-Primitives-Overrides-Pharo14` (Pharo 14 and later) (group `Overrides` too, the one of the image's version): the overrides whose Pharo code differs between them: the loop of `ChunkReadStream`, `#basicNextChunk` in Pharo 12 and 13, `#next` in Pharo 14 and later, and `readStreamAtFileIndex:atPosition:ifPresent:ifAbsent:` (behind `sourceCode` and `timeStamp`) of `SourceFileArray` in Pharo 12 and 13, of `FilesSourcesManager` in Pharo 14 and later; `VM-Plugins-Primitives-Overrides-Pharo15` (Pharo 15 and 16, group `Overrides` too): `SystemNavigation>>#allReferencesTo:`, whose code in Pharo 15 asks for the index of the special selector once per behavior;
 - `VM-Plugins-Primitives-Overrides-SpecialSelectors` (group `Overrides` too): `SmalltalkImage>>#specialSelectorIndexOrNil:`, behind every search of senders and references, without a primitive of a plugin. It is a package of its own, as the dates below, so that loading an older version of this baseline, which has not got it, leaves it in place: the older `VM-Plugins-Primitives-Overrides` would remove it without giving Pharo's method back, and the searches would fail;
 - `VM-Plugins-Primitives-Overrides-Dates-Support` and `VM-Plugins-Primitives-Overrides-Dates` (group `Overrides` too): `VMPrimitiveDateOverrides` and the methods the overrides of dates send, then the overrides of `DateAndTime>>#+` and `#dayMonthYearDo:`; `VM-Plugins-Primitives-Overrides-Dates-Pharo12` (Pharo 12) and `-Dates-Pharo13` (13 and later): `Date>>#addMonths:`; `-Dates-Pharo12to13` (Pharo 12 and 13) and `-Dates-Pharo14` (14 and later): `Timespan>>#-`, `Date>>#addDays:` and, in Pharo 12 and 13, `DateAndTime>>#-`. They are packages of their own so that loading an older version of this baseline, which has none of them, leaves them as they are;
-- `VM-Plugins-Primitives-Overrides-Strings` (group `Overrides` too): the override of `String class>>#stringHash:initialHash:` (the hash of ByteStrings and ByteSymbols that `MCMethodDefinition>>#hash`, `Path>>#hash` and Metacello's registrations send to `String`), whose fast path is Pharo's `ByteString class>>#stringHash:initialHash:` (the primitive `primitiveStringHash` of the `MiscPrimitivePlugin`), and Pharo's code of it in `WideString class` and `WideSymbol class`. It requires no other package and reads no variable: Monticello hashes its definitions through that method while it loads, so it works as soon as it is compiled, in any load, and loading an older version of this baseline, which does not name it, leaves it as it is;
+- `VM-Plugins-Primitives-Overrides-StringHash` (group `Overrides` too): the override of `String class>>#stringHash:initialHash:` (the hash of ByteStrings and ByteSymbols that `MCMethodDefinition>>#hash`, `Path>>#hash` and Metacello's registrations send to `String`), whose fast path is Pharo's `ByteString class>>#stringHash:initialHash:` (the primitive `primitiveStringHash` of the `MiscPrimitivePlugin`), and Pharo's code of it in `WideString class` and `WideSymbol class`. It requires no other package and reads no variable: Monticello hashes its definitions through that method while it loads, so it works as soon as it is compiled, in any load, and loading an older version of this baseline, which does not name it, leaves it as it is;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -55,16 +55,16 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Dates-Support' ) ];
 			package: 'VM-Plugins-Primitives-Overrides-SpecialSelectors'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' ) ];
-			package: 'VM-Plugins-Primitives-Overrides-Strings';
+			package: 'VM-Plugins-Primitives-Overrides-StringHash';
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
-			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-Strings' ) ].
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' ) ].
 		spec
 			group: 'Core' with: #( 'VM-Plugins-Primitives' );
 			group: 'Tests' with: #( 'VM-Plugins-Primitives-Tests' );
 			group: 'Cairo' with: #( 'VM-Plugins-Primitives-Cairo' );
 			group: 'CairoTests' with: #( 'VM-Plugins-Primitives-Cairo-Tests' );
 			group: 'CairoBenchmarks' with: #( 'VM-Plugins-Primitives-Cairo-Benchmarks' );
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-Strings' );
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' );
 			group: 'OverridesTests' with: #( 'VM-Plugins-Primitives-Overrides-Tests' );
 			group: 'default' with: #( 'Core' 'Tests' ).
 		spec postLoadDoIt: #overridesPostLoad ].
