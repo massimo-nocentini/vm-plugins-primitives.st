@@ -1,11 +1,11 @@
 "
-I hold what the override of `String>>#substrings:` (package `VM-Plugins-Primitives-Overrides-Strings`, also behind `substrings`) sends: it lets `primitive_strtok_r` of the `UtilsPlugin` (every version) copy the pieces of a ByteString or a ByteSymbol between separators that are exactly a ByteString or a ByteSymbol, a CharacterSet or an Array of Characters below 256.
+I hold what the override of `String>>#substrings:` (package `VM-Plugins-Primitives-Overrides-Strings`, also behind `substrings`) sends: it lets `primitive_strtok_r` of the `UtilsPlugin` (every version) copy the pieces of a ByteString or a ByteSymbol between separators that are exactly a ByteString or a ByteSymbol, a CharacterSet or an Array of Characters below 256, and splits what the plugin does not answer by `String>>#substringsByIncludes:`, which sends the messages of Pharo's code in its order without its WriteStream (0.57 to 0.98 times its time, on both VMs).
 
-- The switch is the value of the global variable `VMPrimitiveStringOverridesMinimum`, which the override reads without a message: nil when `VMPrimitiveOverrides` is hidden, on a VM without the UtilsPlugin, before my `initialize` and after I am removed (my `unload`), and Pharo's code then runs; else the smallest size of a receiver that it splits by `CSSeparators`, the set of `substrings` (4 on Cog, 2 on the interpreter). The global variable `VMPrimitiveStringOverridesSetMinimum` holds the smallest size for the other CharacterSets: nil on Cog (none: Pharo's code), 4 on the interpreter (`minimumsOfThisVM`, which says why). ByteString separators take the primitive from 1 character on, Arrays from 2. `minimums` answers both, for the tests; `minimums:` sets them.
-- A CharacterSet is read from a copy of its map, kept with its bytes in one of 16 slots (`bytesOf:map:`), chosen by the identity hash of the set: the first or the second of two slots. A set seen for the first time is put in a slot alone, without a copy; at its second call its map is copied, and the bytes are read from the copy (`bytesOfMap:`) and kept beside it; then each call compares the set's map with the copy (`ByteArray>>#=`, a primitive), and a map that differs puts the set back alone. A set without kept bytes is split by `String>>#substringsByMap:` on the interpreter, by Pharo's code on Cog (`splitsByMap`). Another process changing a set cannot make the bytes differ from the copy beside them: the copy is made by one primitive and the bytes are read from it.
-- The slots are emptied at each start of the image, before each save (`startUp:`, `shutDown:`) and by `hidden:`: no set is saved with the image, and none is kept across sessions.
-- An Array is read at each call: a ByteString of its elements when each is a Character below 256 (`bytesOfCharacters:`), else Pharo's code.
-- A receiver of more than 65,536 characters is split in parts of at least 65,536 characters that end at a separator (`chunksOf:byBytes:size:`): the primitive allocates all the pieces at once and grows no space, so on texts whose pieces needed more than the free space (16 to 50 MB in node) it failed, after a whole attempt, and Pharo's code ran.
+- The switch is the value of the global variable `VMPrimitiveStringOverridesMinimum`, which the override reads first, without a message: nil when `VMPrimitiveOverrides` is hidden, on a VM without the UtilsPlugin, before my `initialize` and after I am removed (my `unload`), and Pharo's code then runs; else the smallest size of a receiver that the plugin splits by `CSSeparators`, the set of `substrings` (6 on Cog, 3 on the interpreter). The global variable `VMPrimitiveStringOverridesSetMinimum` holds the smallest size for the other CharacterSets (nil on Cog: none; 8 on the interpreter), and my class variable `MapMinimum` the smallest size for which a set without kept bytes is split by `String>>#substringsByMap:` (nil on Cog: none; 8 on the interpreter). `minimumsOfThisVM` says why. ByteString separators take the primitive from 1 character on, Arrays from 2. `minimums` answers the three, for the tests; `minimums:` sets them. Smaller receivers, and everything else of an exact ByteString, ByteSymbol, WideString or WideSymbol, are split by `substringsByIncludes:`; an empty ByteString or ByteSymbol answers a new empty Array at once.
+- A CharacterSet is read from a copy of its map, kept with its bytes in one of 16 slots (`bytesOf:map:`), chosen by the identity hash of the set: the first or the second of two slots. A set seen for the first time is put in a slot alone, without a copy; at its second call its map is copied, and the bytes are read from the copy (`bytesOfMap:`) and kept beside it; then each call compares the set's map with the copy (`ByteArray>>#=`, a primitive), and a map that differs puts the set back alone. Another process changing a set cannot make the bytes differ from the copy beside them: the copy is made by one primitive and the bytes are read from it.
+- An Array is read at each call: a ByteString of its elements when each is a Character below 256 (`bytesOfCharacters:`), else `substringsByIncludes:`. The last Array found with another element (`FailedArray`) goes to `substringsByIncludes:` at once when sent again.
+- The slots and `FailedArray` are emptied at each start of the image, before each save (`startUp:`, `shutDown:`) and by `hidden:`: no set or Array is saved with the image, and none is kept across sessions.
+- A receiver of more than 65,536 characters is split in parts of at least 65,536 characters that end at a separator (`chunksOf:byBytes:size:`): the primitive allocates all the pieces at once and grows no space, so on texts whose pieces needed more than the free space (16 to 50 MB in node) it failed, after a whole attempt. The separators are copied once for all the parts, and a part whose last character, as copied, is no longer a separator (another process changed the receiver) makes the whole split go to `substringsByIncludes:`.
 
 None of these packages is in an older version of `BaselineOfVMPluginsPrimitives`, and none of my methods is in an older package: loading an older version over this one leaves them as they are, and `substrings:` keeps working (its `VMPrimitiveOverrides hidden:` then no longer switches them). Unloading the package of the override removes Pharo's `String>>#substrings:` (Monticello does not put back the method an extension replaced), which Pharo needs: see the README.
 "
@@ -67,12 +67,14 @@ VMPrimitiveStringOverrides class >> bytesOf: aCharacterSet map: map in: maps at:
 
 { #category : 'splitting' }
 VMPrimitiveStringOverrides class >> bytesOfCharacters: anArray [
-	"A ByteString of the elements of anArray when each is a Character below 256, in their order; else nil (Pharo's code compares the other elements with =). For a ByteString or a ByteSymbol, includes: of such an Array answers true exactly for those characters"
+	"A ByteString of the elements of anArray when each is a Character below 256, in their order; else nil (Pharo's code compares the other elements with =). For a ByteString or a ByteSymbol, includes: of such an Array answers true exactly for those characters. The last element is looked at first, before the ByteString is made: an Array of other elements that ends with one (as { $  . Character value: 8364 }) answers nil at once (on Cog 1.08 instead of 1.16 times Pharo's time for 5 characters split by such a new Array each time, the cost of the look; 1.06 instead of 1.14 in node)"
 
-	| bytes |
-	bytes := ByteString new: anArray size.
-	1 to: anArray size do: [ :index |
-		| each |
+	| size bytes each |
+	(size := anArray size) = 0 ifTrue: [ ^ ByteString new ].
+	each := anArray at: size.
+	(each class == Character and: [ each asInteger < 256 ]) ifFalse: [ ^ nil ].
+	bytes := ByteString new: size.
+	1 to: size do: [ :index |
 		each := anArray at: index.
 		(each class == Character and: [ each asInteger < 256 ]) ifFalse: [ ^ nil ].
 		bytes at: index put: each ].
@@ -191,8 +193,8 @@ VMPrimitiveStringOverrides class >> minimumsOfThisVM [
 	"MEASURE"
 
 	^ Smalltalk vm isRunningCogit
-		  ifTrue: [ #( 6 nil nil ) ]
-		  ifFalse: [ #( 3 8 8 ) ]
+		  ifTrue: [ #( 8 nil nil ) ]
+		  ifFalse: [ #( 4 8 12 ) ]
 ]
 
 { #category : 'system startup' }
@@ -224,17 +226,17 @@ VMPrimitiveStringOverrides class >> substringsOf: aString byArray: anArray [
 ]
 
 { #category : 'splitting' }
-VMPrimitiveStringOverrides class >> substringsOf: aString byCharacterSet: aCharacterSet [
-	"What String>>#substrings: answers for aString, exactly a ByteString or a ByteSymbol and not empty, and aCharacterSet, exactly a CharacterSet, or nil when the override must answer by String>>#substringsByIncludes:: a map that is not a ByteArray of 256, a set without kept bytes on an aString shorter than MapMinimum (nil: any), a failed primitive. A set without kept bytes on a longer aString is split by substringsByMap:"
+VMPrimitiveStringOverrides class >> substringsOf: aString byCharacterSet: aCharacterSet from: least [
+	"What String>>#substrings: answers for aString, exactly a ByteString or a ByteSymbol and not empty, and aCharacterSet, exactly a CharacterSet, or nil when the override must answer by String>>#substringsByIncludes:: a map that is not a ByteArray of 256, a failed primitive. From least characters on (nil: never) the UtilsPlugin splits aString by the kept bytes of the set (bytesOf:map:); a set without kept bytes, and a shorter aString, are split by reading the map: by substringsByMap: from MapMinimum characters on (nil: never), else by substringsReadingMap:"
 
 	| map |
 	map := aCharacterSet byteArrayMap.
 	(map class == ByteArray and: [ map size = 256 ]) ifFalse: [ ^ nil ].
-	(self bytesOf: aCharacterSet map: map) ifNotNil: [ :bytes | ^ self substringsOf: aString byBytes: bytes ].
-	^ MapMinimum ifNotNil: [ :least |
-		  aString size >= least
-			  ifTrue: [ aString substringsByMap: map ]
-			  ifFalse: [ nil ] ]
+	least ifNotNil: [
+		aString size >= least ifTrue: [
+			(self bytesOf: aCharacterSet map: map) ifNotNil: [ :bytes | ^ self substringsOf: aString byBytes: bytes ].
+			MapMinimum ifNotNil: [ :size | aString size >= size ifTrue: [ ^ aString substringsByMap: map ] ] ] ].
+	^ aString substringsReadingMap: map
 ]
 
 { #category : 'splitting' }
