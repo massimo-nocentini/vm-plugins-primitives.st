@@ -39,14 +39,16 @@ VMPrimitiveOverridesRegexTest >> defaultTimeLimit [
 
 { #category : 'data' }
 VMPrimitiveOverridesRegexTest >> imagePatterns [
-	"The strings that are valid regexes among the literals of the methods that send the regex methods (except those of Regex-Core itself), of the tests of Regex-Core, and the delimiters of Microdown, its regex of all the delimiters and its regexNot:"
+	"The strings that are valid regexes among the literals of the methods that send the regex methods (except those of Regex-Core itself, and those of the packages of pcre2.st, whose patterns are PCRE2's and whose tests hold patterns that backtrack exponentially in Rx, which has no match limit), of the tests of Regex-Core, and the delimiters of Microdown, its regex of all the delimiters and its regexNot:"
 
 	| patterns |
 	patterns := Set new.
 	#( #asRegex #asRegexIgnoringCase #matchesRegex: #matchesRegexIgnoringCase: #copyWithRegex:matchesReplacedWith: #copyWithRegex:matchesTranslatedUsing: #allRangesOfRegexMatches: #regex:matchesDo: #regex:matchesCollect: #allRegexMatches: #prefixMatchesRegex: #prefixMatchesRegexIgnoringCase: #forString: #forString:ignoreCase: #matchesIn: #matchingRangesIn: #search: )
 		do: [ :selector |
 			(SystemNavigation default allSendersOf: selector) do: [ :method |
-				method methodClass package name = 'Regex-Core' ifFalse: [ patterns addAll: (self patternsIn: method) ] ] ].
+				| packageName |
+				packageName := method methodClass package name.
+				(packageName = 'Regex-Core' or: [ packageName beginsWith: 'PCRE2' ]) ifFalse: [ patterns addAll: (self patternsIn: method) ] ] ].
 	(PackageOrganizer default packageNamed: 'Regex-Core-Tests' ifAbsent: [ nil ]) ifNotNil: [ :package |
 		package methods do: [ :method | patterns addAll: (self patternsIn: method) ] ].
 	(Smalltalk globals at: #MicInlineDelimiter ifAbsent: [ nil ]) ifNotNil: [ :delimiter |
