@@ -1,0 +1,346 @@
+"
+I am one asynchronous job of the VM's pool (see `AsyncJobs`). An owner (the Smalltalk side of a plugin) makes me with `AsyncJobs newJobFor: anOwner`, submits me with `submitWith: [ :key | ... its submit primitive with key ... ]`, and collects my result from its C state when asked (`collectAsyncJob:`); `AsyncJobs probe:arg:` makes probe jobs.
+
+- `wait` (also `value`): my result, once I finished; or signals `AsyncJobFailed` (`code`, text from my owner), `AsyncJobCancelled` or `AsyncJobStale`. Several processes may wait for me. A wait inside the dispatcher signals `AsyncJobError`; on WebAssembly a wait inside an FFI callback signals `VMWaitInCallback` (no step runs until the callback returns). A terminated waiter does not cancel me.
+- `waitTimeout: milliseconds`: true when I finished in time; signals nothing (answers at once whether I finished where `wait` would signal `VMWaitInCallback`).
+- `result`: as `wait`; the result is collected once (my owner's `collectAsyncJob:`, in the calling process), my C side is then discarded, and the answer kept.
+- `cancel`: asks me to stop; I still report once (cancelled, or done or failed if I finished first).
+- `state`: `#new` (not submitted), `#queued`, `#running` (asked to the VM), `#done`, `#failed`, `#cancelled` (delivered by the dispatcher), `#stale` (submitted in an earlier session). `isDone` is true once the dispatcher delivered my end (or I am stale).
+- `progress`: the counter my steps store (live while I run; the last one once I am done).
+- `whenDone: aBlock`: `aBlock cull: self`, in a new process at the priority of the process that sent it, once I finished (at once if I had); I am held until then.
+- `discard`: cancels me if I run, and frees my C side now; my waiters then get `AsyncJobCancelled`.
+
+`finishedValue` is the value of my record: the progress of a done job, the code of a failed one. `printOn:` never asks the VM.
+"
+Class {
+	#name : 'AsyncJob',
+	#superclass : 'Object',
+	#instVars : [
+		'key',
+		'id',
+		'owner',
+		'session',
+		'state',
+		'value',
+		'progress',
+		'result',
+		'collects',
+		'collected',
+		'collectLock',
+		'discarded',
+		'handlers',
+		'waiters'
+	],
+	#category : 'AsyncJobs',
+	#package : 'AsyncJobs'
+}
+
+{ #category : 'private' }
+AsyncJob >> beStale [
+	"The image started again since I was submitted: the VM has no trace of me. Wake my waiters (they get AsyncJobStale) and run my whenDone: blocks; nothing changes when nothing of me was left in the VM (collected, failed, cancelled, or a probe discarded at its end)"
+
+	| blocks semaphores |
+	AsyncJobs critical: [
+		(self isFinishedState and: [ state ~~ #done or: [ discarded ] ]) ifTrue: [ ^ self ].
+		state := #stale.
+		blocks := handlers.
+		handlers := nil.
+		semaphores := waiters.
+		waiters := nil.
+		AsyncJobs release: self ].
+	self wake: semaphores run: blocks
+]
+
+{ #category : 'actions' }
+AsyncJob >> cancel [
+	"Ask me to stop: true when asked, false when I had finished. I still report once: cancelled, or done or failed if I finished first"
+
+	(self isDone or: [ id isNil or: [ discarded ] ]) ifTrue: [ ^ false ].
+	^ (AsyncJobsPrimitives primCancel: id) == true
+]
+
+{ #category : 'private' }
+AsyncJob >> checkSession [
+	"Mark me stale when the image started again since I was submitted"
+
+	session == AsyncJobs session ifFalse: [ self beStale ]
+]
+
+{ #category : 'private' }
+AsyncJob >> collectedResult [
+	"My result, collected once from my owner, after which my C side is discarded (a job whose owner collects nothing from the C side was discarded at its end)"
+
+	| lock |
+	lock := AsyncJobs critical: [ collectLock ifNil: [ collectLock := Mutex new ] ].
+	^ lock critical: [
+		  collected ifFalse: [
+			  (collects and: [ discarded ]) ifTrue: [
+				  ^ AsyncJobError new
+					    job: self;
+					    signal: 'the job was discarded before its result was collected' ].
+			  result := owner collectAsyncJob: self.
+			  collected := true.
+			  self discardFinished ].
+		  result ]
+]
+
+{ #category : 'actions' }
+AsyncJob >> discard [
+	"Free my C side now, cancelled first if I have not finished (my waiters then get AsyncJobCancelled); I am forgotten by AsyncJobs"
+
+	self checkSession.
+	discarded ifTrue: [ ^ self ].
+	AsyncJobs forget: self.
+	discarded := true.
+	(id notNil and: [ state ~~ #stale ]) ifTrue: [ AsyncJobsPrimitives primDiscard: id ].
+	self isFinishedState ifFalse: [ self finishedWith: 4 value: 0 ]
+]
+
+{ #category : 'private' }
+AsyncJob >> discardFinished [
+	"Free my C side (I finished)"
+
+	discarded ifTrue: [ ^ self ].
+	discarded := true.
+	(id notNil and: [ session == AsyncJobs session ]) ifTrue: [ AsyncJobsPrimitives primDiscard: id ]
+]
+
+{ #category : 'testing' }
+AsyncJob >> discardsWhenFinished [
+	"True when nothing is to be collected from my C side once I finished: my owner collects nothing, or I did not end done"
+
+	^ collects not or: [ state ~~ #done ]
+]
+
+{ #category : 'accessing' }
+AsyncJob >> finishedValue [
+	"The value of my record: my progress when I am done, the plugin's failure code when I failed, 0 or the plugin's value when cancelled; nil before I finished"
+
+	^ value
+]
+
+{ #category : 'private' }
+AsyncJob >> finishedWith: stateCode value: anInteger [
+	"My record (or a discard before I finished): store my end, wake my waiters and run my whenDone: blocks, once"
+
+	| blocks semaphores |
+	AsyncJobs critical: [
+		self isFinishedState ifTrue: [ ^ self ].
+		state := #( #queued #running #done #failed #cancelled ) at: stateCode + 1 ifAbsent: [ #failed ].
+		self isFinishedState ifFalse: [ state := #failed ].
+		value := anInteger.
+		state == #done ifTrue: [ progress := anInteger ].
+		blocks := handlers.
+		handlers := nil.
+		semaphores := waiters.
+		waiters := nil.
+		AsyncJobs release: self ].
+	self wake: semaphores run: blocks
+]
+
+{ #category : 'accessing' }
+AsyncJob >> id [
+	"The VM's id of the job, nil before the submit"
+
+	^ id
+]
+
+{ #category : 'accessing' }
+AsyncJob >> id: anInteger [
+	"The owner's submit primitive answered anInteger (prefer submitWith:)"
+
+	id := anInteger.
+	state == #new ifTrue: [ state := #queued ].
+	AsyncJobs submitted: self
+]
+
+{ #category : 'testing' }
+AsyncJob >> isDiscarded [
+
+	^ discarded
+]
+
+{ #category : 'testing' }
+AsyncJob >> isDone [
+	"True once my end was delivered (done, failed, cancelled) or I am stale"
+
+	self checkSession.
+	^ self isFinishedState
+]
+
+{ #category : 'private' }
+AsyncJob >> isFinishedState [
+
+	^ state == #done or: [ state == #failed or: [ state == #cancelled or: [ state == #stale ] ] ]
+]
+
+{ #category : 'accessing' }
+AsyncJob >> key [
+	"The key of my records, chosen by AsyncJobs before the submit"
+
+	^ key
+]
+
+{ #category : 'accessing' }
+AsyncJob >> owner [
+
+	^ owner
+]
+
+{ #category : 'printing' }
+AsyncJob >> printOn: aStream [
+	"Without asking the VM"
+
+	super printOn: aStream.
+	aStream
+		nextPut: $(;
+		print: state;
+		nextPutAll: ' key ';
+		print: key;
+		nextPut: $)
+]
+
+{ #category : 'accessing' }
+AsyncJob >> progress [
+	"The counter my steps store: asked to the VM while I run, the last one once I finished"
+
+	| buffer |
+	(self isDone or: [ id isNil or: [ discarded ] ]) ifTrue: [ ^ progress ].
+	buffer := Array new: 2.
+	(AsyncJobsPrimitives primState: id into: buffer) ifNil: [ ^ progress ].
+	^ buffer at: 2
+]
+
+{ #category : 'accessing' }
+AsyncJob >> result [
+	"My result, once I finished (waiting until then): collected once from my owner. Signal AsyncJobFailed, AsyncJobCancelled or AsyncJobStale otherwise"
+
+	self waitUntilDone.
+	state == #done ifTrue: [ ^ self collectedResult ].
+	state == #failed ifTrue: [
+		^ AsyncJobFailed new
+			  job: self;
+			  code: value;
+			  signal: (owner errorTextFor: value) ].
+	state == #cancelled ifTrue: [
+		^ AsyncJobCancelled new
+			  job: self;
+			  signal: 'the job was cancelled' ].
+	^ AsyncJobStale new
+		  job: self;
+		  signal: 'the job was submitted in an earlier session of the image'
+]
+
+{ #category : 'accessing' }
+AsyncJob >> session [
+	"The token of the session I was made in (AsyncJobs class>>#session)"
+
+	^ session
+]
+
+{ #category : 'initialization' }
+AsyncJob >> setKey: anInteger owner: anOwner session: aSession collects: aBoolean [
+
+	key := anInteger.
+	owner := anOwner.
+	session := aSession.
+	collects := aBoolean.
+	state := #new.
+	progress := 0.
+	collected := false.
+	discarded := false
+]
+
+{ #category : 'accessing' }
+AsyncJob >> state [
+	"#new, #queued, #running (asked to the VM), #done, #failed, #cancelled (once delivered), or #stale"
+
+	| buffer answer |
+	self checkSession.
+	(self isFinishedState or: [ id isNil or: [ discarded ] ]) ifTrue: [ ^ state ].
+	buffer := Array new: 2.
+	answer := AsyncJobsPrimitives primState: id into: buffer.
+	answer ifNil: [ ^ state ].
+	^ #( #queued #running #done #failed #cancelled ) at: answer + 1 ifAbsent: [ state ]
+]
+
+{ #category : 'actions' }
+AsyncJob >> submitWith: aBlock [
+	"Submit me: aBlock, with my key, runs the owner's submit primitive and answers the VM's id. Answer myself. When aBlock fails I am forgotten and its error goes on"
+
+	| anId |
+	anId := [ aBlock value: key ] ifCurtailed: [
+		        AsyncJobs forget: self.
+		        discarded := true ].
+	self id: anId
+]
+
+{ #category : 'evaluating' }
+AsyncJob >> value [
+	"= wait"
+
+	^ self wait
+]
+
+{ #category : 'waiting' }
+AsyncJob >> wait [
+	"My result, once I finished; or signals AsyncJobFailed, AsyncJobCancelled, AsyncJobStale (and AsyncJobError inside the dispatcher, VMWaitInCallback on WebAssembly inside an FFI callback)"
+
+	^ self result
+]
+
+{ #category : 'private' }
+AsyncJob >> waitUntilDone [
+	"Block until my end is delivered"
+
+	| mine |
+	self isDone ifTrue: [ ^ self ].
+	AsyncJobs checkMayWait.
+	AsyncJobs ensureDispatcher.
+	AsyncJobs kickStepper.
+	mine := AsyncJobs critical: [
+		        self isFinishedState ifFalse: [ (waiters ifNil: [ waiters := OrderedCollection new ]) add: Semaphore new ] ].
+	mine ifNil: [ ^ self ].
+	[ mine wait ] ifCurtailed: [ AsyncJobs critical: [ waiters ifNotNil: [ waiters remove: mine ifAbsent: [ nil ] ] ] ]
+]
+
+{ #category : 'waiting' }
+AsyncJob >> waitTimeout: milliseconds [
+	"True when I finished within milliseconds; signals nothing (answers at once whether I finished inside the dispatcher, and on WebAssembly inside an FFI callback)"
+
+	| mine |
+	self isDone ifTrue: [ ^ true ].
+	(Processor activeProcess == AsyncJobs dispatcherProcess or: [ VMServices mayWait not ]) ifTrue: [ ^ false ].
+	AsyncJobs ensureDispatcher.
+	AsyncJobs kickStepper.
+	mine := AsyncJobs critical: [
+		        self isFinishedState ifFalse: [ (waiters ifNil: [ waiters := OrderedCollection new ]) add: Semaphore new ] ].
+	mine ifNil: [ ^ true ].
+	[ mine waitTimeoutMilliseconds: milliseconds ] ensure: [
+		AsyncJobs critical: [ waiters ifNotNil: [ waiters remove: mine ifAbsent: [ nil ] ] ] ].
+	^ self isDone
+]
+
+{ #category : 'private' }
+AsyncJob >> wake: semaphores run: blocks [
+
+	semaphores ifNotNil: [ semaphores do: [ :each | each signal ] ].
+	blocks ifNotNil: [
+		blocks do: [ :each | [ each key cull: self ] forkAt: each value named: 'AsyncJob whenDone:' ] ]
+]
+
+{ #category : 'waiting' }
+AsyncJob >> whenDone: aBlock [
+	"Evaluate aBlock cull: self in a new process, at the priority of the active process, once I finished (at once if I had); I am held until then"
+
+	| now |
+	self checkSession.
+	now := AsyncJobs critical: [
+		       self isFinishedState
+			       ifTrue: [ true ]
+			       ifFalse: [
+				       (handlers ifNil: [ handlers := OrderedCollection new ]) add: aBlock -> Processor activePriority.
+				       AsyncJobs hold: self.
+				       false ] ].
+	now ifTrue: [ self wake: nil run: { aBlock -> Processor activePriority } ]
+]

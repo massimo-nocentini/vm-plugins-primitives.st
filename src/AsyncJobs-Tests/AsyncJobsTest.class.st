@@ -1,0 +1,502 @@
+"
+I test the package `AsyncJobs` on the probe jobs of the `AsyncJobsPlugin` (noop, spin, sleep, fail): results and failures, waits with and without a timeout, cancels, many waiters, `whenDone:` blocks, the dispatcher (restarted by a wait, a wait inside it refused), the keys removed once 10,000 pipelined jobs finished, the discard of the jobs the image collected, the table full (65,536 jobs), slice mode (`threads: 0`), the unload of the plugin while a job runs, and a simulated restart (`AsyncJobs startUp: true`: the jobs stale, a new semaphore). The real save and restart are run by pharo-vm's `tests/async/restart.st`.
+
+Every test that needs the plugin skips without it (`requirePlugin`); `testUnavailable` runs only without it. `tearDown` discards the jobs the test made and puts the pool's threads back.
+"
+Class {
+	#name : 'AsyncJobsTest',
+	#superclass : 'TestCase',
+	#instVars : [
+		'jobs',
+		'threadsSetting',
+		'owner'
+	],
+	#category : 'AsyncJobs-Tests',
+	#package : 'AsyncJobs-Tests'
+}
+
+{ #category : 'accessing' }
+AsyncJobsTest class >> defaultTimeLimit [
+
+	^ 60 seconds
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> idle [
+	"Wait until the pool has no queued, running or undiscarded job (the jobs of a test are all discarded)"
+
+	self waitUntil: [
+		| info |
+		info := AsyncJobs info.
+		(info at: #queued) + (info at: #running) + (info at: #finished) = 0 and: [ (info at: #jobs) = 0 ] ].
+	^ AsyncJobs info
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> keep: aJob [
+
+	jobs add: aJob.
+	^ aJob
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> probe: kind arg: anInteger [
+
+	^ self keep: (AsyncJobs probe: kind arg: anInteger)
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> requirePlugin [
+
+	AsyncJobs isAvailable ifFalse: [ self skip: 'the VM has no AsyncJobsPlugin' ]
+]
+
+{ #category : 'running' }
+AsyncJobsTest >> setUp [
+
+	super setUp.
+	jobs := OrderedCollection new.
+	owner := AsyncJobsTestOwner new.
+	threadsSetting := #unchanged
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> spin: microseconds [
+	"A spin job of the test owner, whose C side waits for its collection"
+
+	^ self keep: (owner probe: 1 arg: microseconds)
+]
+
+{ #category : 'running' }
+AsyncJobsTest >> tearDown [
+
+	jobs do: [ :each |
+		[ each discard ]
+			on: Error
+			do: [ :error | error return: nil ] ].
+	threadsSetting == #unchanged ifFalse: [ AsyncJobs threads: threadsSetting ].
+	super tearDown
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> threads: anInteger [
+	"Set the pool's threads for this test; tearDown puts them back"
+
+	threadsSetting == #unchanged ifTrue: [ threadsSetting := AsyncJobs threadsSetting ].
+	AsyncJobs threads: anInteger
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> waitUntil: aBlock [
+
+	| deadline |
+	deadline := Time millisecondClockValue + 20000.
+	[ aBlock value ] whileFalse: [
+		Time millisecondClockValue > deadline ifTrue: [ ^ self fail: 'timed out' ].
+		(Delay forMilliseconds: 2) wait ]
+]
+
+{ #category : 'helpers' }
+AsyncJobsTest >> waitUntilRunning: aJob [
+
+	self waitUntil: [ aJob state == #running ]
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testCancelQueued [
+
+	| first second |
+	self requirePlugin.
+	self threads: 1.
+	first := self spin: 10000000.
+	second := self spin: 10000000.
+	self waitUntilRunning: first.
+	self assert: second state equals: #queued.
+	self assert: second cancel.
+	self should: [ second wait ] raise: AsyncJobCancelled.
+	self assert: second state equals: #cancelled.
+	self assert: first cancel.
+	self should: [ first wait ] raise: AsyncJobCancelled
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testCancelRunning [
+
+	| job |
+	self requirePlugin.
+	job := self spin: 10000000.
+	self waitUntilRunning: job.
+	self assert: job cancel.
+	self should: [ job wait ] raise: AsyncJobCancelled.
+	self assert: job isDone.
+	self assert: job state equals: #cancelled.
+	self deny: job cancel.
+	"its C side was discarded at its end: nothing to collect"
+	self assert: (AsyncJobsPrimitives primState: job id into: (Array new: 2)) isNil
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testCollectedOnce [
+
+	| job first |
+	self requirePlugin.
+	job := self keep: (owner probe: 0 arg: 0).
+	first := job wait.
+	self assert: first equals: #( #collected 0 ).
+	self assert: job result identicalTo: first.
+	self assert: job value identicalTo: first.
+	self assert: owner collections equals: 1.
+	self assert: job isDiscarded.
+	self assert: (AsyncJobsPrimitives primState: job id into: (Array new: 2)) isNil
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testDiscardRunning [
+
+	| job waiter outcome |
+	self requirePlugin.
+	job := self spin: 10000000.
+	self waitUntilRunning: job.
+	waiter := [
+	          outcome := [ job wait ]
+		                     on: AsyncJobError
+		                     do: [ :error | error class ] ] forkAt: Processor activePriority + 1.
+	job discard.
+	self waitUntil: [ outcome notNil ].
+	self assert: outcome equals: AsyncJobCancelled.
+	self assert: job state equals: #cancelled.
+	self assert: job isDiscarded.
+	self assert: (AsyncJobsPrimitives primState: job id into: (Array new: 2)) isNil.
+	self idle
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testDispatcherRestartedByWait [
+
+	| job old |
+	self requirePlugin.
+	job := self spin: 100000.
+	old := AsyncJobs dispatcherProcess.
+	old terminate.
+	self assert: old isTerminated.
+	self assert: job wait equals: { #collected. job finishedValue }.
+	self assert: job finishedValue >= 100000.
+	self deny: AsyncJobs dispatcherProcess identicalTo: old.
+	self deny: AsyncJobs dispatcherProcess isTerminated.
+	self assert: AsyncJobs dispatcherProcess priority equals: Processor lowIOPriority
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testErrorsSession [
+
+	self assert: AsyncJobStale new isFromEarlierSession.
+	{ AsyncJobError. AsyncJobFailed. AsyncJobCancelled. AsyncJobsLimit. AsyncJobsUnavailable. VMWaitInCallback }
+		do: [ :each | self deny: each new isFromEarlierSession ]
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testFail [
+
+	| job error |
+	self requirePlugin.
+	job := self probe: #fail arg: 5.
+	error := [ job wait. nil ]
+		         on: AsyncJobFailed
+		         do: [ :each | each return: each ].
+	self assert: error notNil.
+	self assert: error code equals: -5.
+	self assert: error job identicalTo: job.
+	self assert: error messageText equals: 'the probe failed with the code -5'.
+	self assert: job state equals: #failed.
+	self assert: job finishedValue equals: -5.
+	self should: [ job result ] raise: AsyncJobFailed
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testInfo [
+
+	| info |
+	self requirePlugin.
+	info := AsyncJobs info.
+	self assert: (info at: #protocol) equals: 1.
+	self assert: (info at: #version) equals: 'AsyncJobsPlugin 1.0'.
+	self assert: (#( #threads #slices #wasm ) includes: (info at: #mode)).
+	self assert: (info at: #threads) equals: AsyncJobs threads.
+	self assert: (info at: #semaphore) > 0.
+	#( #maxThreads #cpus #queued #running #finished #submitted #completed #ringHighWater #jobs #ids #held )
+		do: [ :each | self assert: (info at: each) >= 0 ]
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testKeysRemovedAfterPipelinedJobs [
+
+	| before many info |
+	self requirePlugin.
+	before := AsyncJobs info.
+	many := (1 to: 10000) collect: [ :index | AsyncJobs probe: #noop arg: 0 ].
+	many do: [ :each | self assert: each wait equals: 0 ].
+	info := self idle.
+	self assert: (info at: #jobs) equals: 0.
+	self assert: (info at: #ids) equals: 0.
+	self assert: (info at: #held) equals: 0.
+	self assert: (info at: #finished) equals: 0.
+	self assert: (info at: #completed) - (before at: #completed) >= 10000.
+	"jobs whose results are collected: discarded at the collection"
+	many := (1 to: 10000) collect: [ :index | owner probe: 0 arg: 0 ].
+	many do: [ :each | self assert: each wait equals: #( #collected 0 ) ].
+	info := self idle.
+	self assert: (info at: #jobs) equals: 0.
+	self assert: (info at: #ids) equals: 0.
+	self assert: (info at: #finished) equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testManyWaiters [
+
+	| job results stray |
+	self requirePlugin.
+	job := self spin: 200000.
+	results := OrderedCollection new.
+	1 to: 8 do: [ :index | [ | answer | answer := job wait. AsyncJobs critical: [ results add: answer ] ] forkAt: Processor activePriority + 1 ].
+	"a waiter that is terminated cancels nothing"
+	stray := [ job wait ] forkAt: Processor activePriority + 1.
+	stray terminate.
+	self waitUntil: [ results size = 8 ].
+	self assert: (results allSatisfy: [ :each | each == results first ]).
+	self assert: job state equals: #done.
+	self assert: owner collections equals: 1
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testMayWait [
+	"Natively a process may always wait; mayWait: false (WebAssembly inside an FFI callback) refuses a wait"
+
+	VMServices hasMayWaitPrimitive ifFalse: [ self assert: VMServices mayWait ].
+	VMServices mayWait: false during: [
+		self deny: VMServices mayWait.
+		self should: [ VMServices checkMayWait ] raise: VMWaitInCallback ].
+	VMServices mayWait: true during: [ VMServices checkMayWait ]
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testOrphanDiscarded [
+	"A job the image collected is discarded by the dispatcher when its record comes"
+
+	| before info |
+	self requirePlugin.
+	self idle.
+	before := AsyncJobs info.
+	owner probe: 1 arg: 100000.
+	Smalltalk garbageCollect.
+	self waitUntil: [ (AsyncJobs info at: #completed) > (before at: #completed) ].
+	info := self idle.
+	self assert: (info at: #finished) equals: 0.
+	self assert: (info at: #ids) equals: 0.
+	self assert: owner collections equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testProbeKinds [
+
+	self requirePlugin.
+	self assert: (self probe: #noop arg: 0) wait equals: 0.
+	self assert: (self probe: #spin arg: 2000) wait >= 2000.
+	self assert: (self probe: #sleep arg: 3000) wait >= 3000.
+	self should: [ AsyncJobs probe: #nothing arg: 0 ] raise: Error.
+	self should: [ AsyncJobs probe: #spin arg: -1 ] raise: AsyncJobError.
+	self assert: (AsyncJobs info at: #jobs) equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testProgress [
+
+	| job |
+	self requirePlugin.
+	job := self spin: 2000000.
+	self waitUntil: [ job progress > 1000 ].
+	self assert: job state equals: #running.
+	self deny: job isDone.
+	self assert: job cancel.
+	self should: [ job wait ] raise: AsyncJobCancelled
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testRestartMarksStale [
+	"AsyncJobs startUp: true, as at a resuming start: the jobs of the earlier session are stale, their waiters wake, a new semaphore is registered and a new dispatcher started"
+
+	| job oldId oldSemaphore oldDispatcher outcome fresh |
+	self requirePlugin.
+	job := self spin: 10000000.
+	oldId := job id.
+	[
+	self waitUntilRunning: job.
+	oldSemaphore := AsyncJobs poolSemaphore.
+	oldDispatcher := AsyncJobs dispatcherProcess.
+	[ outcome := [ job wait ]
+		             on: AsyncJobError
+		             do: [ :error | error ] ] forkAt: Processor activePriority + 1.
+	AsyncJobs startUp: true.
+	self waitUntil: [ outcome notNil ].
+	self assert: outcome class equals: AsyncJobStale.
+	self assert: outcome isFromEarlierSession.
+	self assert: job state equals: #stale.
+	self assert: job isDone.
+	self should: [ job result ] raise: AsyncJobStale.
+	self deny: job cancel.
+	self assert: oldDispatcher isTerminated.
+	self deny: AsyncJobs dispatcherProcess identicalTo: oldDispatcher.
+	self deny: AsyncJobs poolSemaphore identicalTo: oldSemaphore.
+	self assert: (Smalltalk externalObjects at: (AsyncJobs info at: #semaphore)) identicalTo: AsyncJobs poolSemaphore ] ensure: [
+		"the VM of this test still has the old job: free it, as a new process would have"
+		AsyncJobsPrimitives primDiscard: oldId ].
+	fresh := self probe: #noop arg: 0.
+	self assert: fresh wait equals: 0.
+	self idle
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testSliceMode [
+
+	| job |
+	self requirePlugin.
+	(AsyncJobs info at: #mode) == #wasm ifTrue: [ self skip: 'the VM runs the steps on WebAssembly' ].
+	self threads: 0.
+	self assert: AsyncJobs threads equals: 0.
+	self assert: (AsyncJobs info at: #mode) equals: #slices.
+	self assert: AsyncJobs stepperProcess notNil.
+	self assert: AsyncJobs stepperProcess priority equals: Processor userBackgroundPriority.
+	job := self spin: 50000.
+	self assert: job wait equals: { #collected. job finishedValue }.
+	self assert: (self probe: #noop arg: 0) wait equals: 0.
+	AsyncJobs threads: 2.
+	self assert: (AsyncJobs info at: #mode) equals: #threads.
+	self assert: AsyncJobs stepperProcess isNil.
+	self assert: (self probe: #noop arg: 0) wait equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testSubmitFailureForgets [
+
+	| before |
+	self requirePlugin.
+	before := AsyncJobs info at: #jobs.
+	self should: [ (AsyncJobs newJobFor: owner) submitWith: [ :key | Error signal: 'no submit' ] ] raise: Error.
+	self assert: (AsyncJobs info at: #jobs) equals: before
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testTableFull [
+	"65,536 jobs at most, finished ones not discarded included"
+
+	| info limit made error |
+	self requirePlugin.
+	info := self idle.
+	self threads: 1.
+	limit := 65536.
+	made := OrderedCollection new: limit.
+	error := [
+	         limit + 1 timesRepeat: [ made add: (owner probe: 1 arg: 60000000) ].
+	         nil ]
+		         on: AsyncJobsLimit
+		         do: [ :each | each return: each ].
+	[
+	self assert: error notNil.
+	self assert: made size equals: limit.
+	self assert: (AsyncJobs info at: #jobs) equals: limit ] ensure: [ made do: [ :each | each discard ] ].
+	info := self idle.
+	self assert: (info at: #jobs) equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testUnavailable [
+	"Without the plugin, a submit signals AsyncJobsUnavailable and the pool has no thread"
+
+	AsyncJobs isAvailable ifTrue: [ self skip: 'the VM has the AsyncJobsPlugin' ].
+	self should: [ AsyncJobs probe: #noop arg: 0 ] raise: AsyncJobsUnavailable.
+	self should: [ AsyncJobs newJobFor: owner ] raise: AsyncJobsUnavailable.
+	self should: [ AsyncJobs info ] raise: AsyncJobsUnavailable.
+	self assert: AsyncJobs threads equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testUnloadWhileRunning [
+	"Unloading the plugin cancels its jobs (value -4, ASYNC_E_CLOSING): the waiters wake, the ids are not found; the next use loads it again"
+
+	| job outcome |
+	self requirePlugin.
+	job := self spin: 10000000.
+	self waitUntilRunning: job.
+	[ outcome := [ job wait ]
+		             on: AsyncJobError
+		             do: [ :error | error class ] ] forkAt: Processor activePriority + 1.
+	Smalltalk vm unloadModule: 'AsyncJobsPlugin'.
+	self waitUntil: [ outcome notNil ].
+	self assert: outcome equals: AsyncJobCancelled.
+	self assert: job state equals: #cancelled.
+	self assert: job finishedValue equals: -4.
+	self assert: (AsyncJobsPrimitives primState: job id into: (Array new: 2)) isNil.
+	self deny: (AsyncJobsPrimitives primDiscard: job id).
+	self assert: (self probe: #noop arg: 0) wait equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testWaitInCallbackRefused [
+
+	| job |
+	self requirePlugin.
+	job := self spin: 10000000.
+	VMServices mayWait: false during: [
+		self should: [ job wait ] raise: VMWaitInCallback.
+		self deny: (job waitTimeout: 100) ].
+	self assert: job cancel.
+	self should: [ job wait ] raise: AsyncJobCancelled
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testWaitInDispatcherRefused [
+
+	| job |
+	self requirePlugin.
+	job := self spin: 10000000.
+	AsyncJobs dispatcher: Processor activeProcess during: [
+		self should: [ job wait ] raise: AsyncJobError.
+		self deny: (job waitTimeout: 100) ].
+	self assert: job cancel.
+	self should: [ job wait ] raise: AsyncJobCancelled
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testWaitTimeout [
+
+	| job |
+	self requirePlugin.
+	job := self spin: 10000000.
+	self deny: (job waitTimeout: 10).
+	self deny: job isDone.
+	self assert: job cancel.
+	self assert: (job waitTimeout: 5000).
+	self assert: job state equals: #cancelled.
+	self should: [ job wait ] raise: AsyncJobCancelled.
+	self assert: ((self probe: #noop arg: 0) waitTimeout: 5000)
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testWhenDone [
+
+	| job ran priority |
+	self requirePlugin.
+	job := self spin: 50000.
+	ran := OrderedCollection new.
+	[ job whenDone: [ :done | ran add: done -> Processor activeProcess priority ] ] forkAt: Processor userBackgroundPriority + 1.
+	job whenDone: [ ran add: #second -> Processor activeProcess priority ].
+	self waitUntil: [ (AsyncJobs info at: #held) > 0 or: [ job isDone ] ].
+	self waitUntil: [ ran size = 2 ].
+	priority := Processor activePriority.
+	self assert: (ran detect: [ :each | each key == job ]) value equals: Processor userBackgroundPriority + 1.
+	self assert: (ran detect: [ :each | each key == #second ]) value equals: priority.
+	self assert: (AsyncJobs info at: #held) equals: 0.
+	"on a finished job, at once (in a new process)"
+	job whenDone: [ ran add: #late ].
+	self waitUntil: [ ran size = 3 ].
+	self assert: ran last equals: #late
+]

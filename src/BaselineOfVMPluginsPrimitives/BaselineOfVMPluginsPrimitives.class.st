@@ -15,6 +15,9 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Overrides-Text-Support` and `VM-Plugins-Primitives-Overrides-Text` (group `Overrides` too): `VMPrimitiveTextOverrides` (the switch) and the methods that the override of `RunArray>>#copyReplaceFrom:to:with:` sends, then that override (behind the appends, replacements, concatenations and attributes of Texts), without a primitive; packages of their own for the same reason;
 - `VM-Plugins-Primitives-Overrides-Collections-Support` and `VM-Plugins-Primitives-Overrides-Collections` (group `Overrides` too): `VMPrimitiveCollectionOverrides` (the switch) and the methods that the overrides of the enumerations of hashed collections send, then those overrides: `Dictionary>>#collect:`, `#select:` (behind `reject:`), `#associationsSelect:`, `#select:thenCollect:` and `#reject:thenCollect:`, and `Set>>#select:` and `Bag>>#select:` (also behind `reject:`, which they inherit from `Collection`), whose answers are made once, of their final size, where Pharo's code adds to a table that grows and takes a time quadratic in the size for some capacities (31 s for `collect:` over 1,000,000 SmallIntegers); without a primitive; packages of their own for the same reason, loaded with doits (`collectionsSupportPreLoad`, `collectionsSupportPostLoad`, `collectionsOverridesPreLoad`) as those of Texts;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
+- `VM-Plugins-Services` (group `Services`, opt-in, not in `default`): what the Smalltalk sides of several plugins share about the VM: `VMServices class>>#mayWait` (false on WebAssembly while an FFI callback runs, natively always true) and the error `VMWaitInCallback`;
+- `AsyncJobs` (group `Async`, opt-in, not in `default`; it requires `VM-Plugins-Services`): the image's half of the asynchronous jobs of the VM core (pharo-vm, `plugins/AsyncJobsPlugin`, `docs/AsyncJobs.md`): `AsyncJobs` (the pool, its dispatcher, the sessions), `AsyncJob`, `AsyncJobsPrimitives` and the errors `AsyncJobError`, `AsyncJobFailed`, `AsyncJobCancelled`, `AsyncJobStale`, `AsyncJobsLimit`, `AsyncJobsUnavailable`; the plugins with jobs of their own (the ZstdPlugin) build on it;
+- `AsyncJobs-Tests` (group `AsyncTests`): its tests, on the probe jobs of the `AsyncJobsPlugin`, which skip when the VM has not got it (but those of the unavailable case).
 
 ```smalltalk
 Metacello new
@@ -24,7 +27,7 @@ Metacello new
 	load
 ```
 
-and, for the Cairo packages, `load: #( 'Cairo' )` (or `#( 'Cairo' 'CairoTests' )`); for the overrides, `load: #( 'Overrides' )`.
+and, for the Cairo packages, `load: #( 'Cairo' )` (or `#( 'Cairo' 'CairoTests' )`); for the overrides, `load: #( 'Overrides' )`; for the asynchronous jobs, `load: #( 'Async' )` (or `#( 'Async' 'AsyncTests' )`; a group cannot have the name of a package, so the group of the package `AsyncJobs` is `Async`).
 "
 Class {
 	#name : 'BaselineOfVMPluginsPrimitives',
@@ -93,6 +96,10 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' 'VM-Plugins-Primitives-Overrides-Collections' ) ].
 		spec
+			package: 'VM-Plugins-Services';
+			package: 'AsyncJobs' with: [ spec requires: #( 'VM-Plugins-Services' ) ];
+			package: 'AsyncJobs-Tests' with: [ spec requires: #( 'AsyncJobs' ) ].
+		spec
 			group: 'Core' with: #( 'VM-Plugins-Primitives' );
 			group: 'Tests' with: #( 'VM-Plugins-Primitives-Tests' );
 			group: 'Cairo' with: #( 'VM-Plugins-Primitives-Cairo' );
@@ -100,6 +107,9 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			group: 'CairoBenchmarks' with: #( 'VM-Plugins-Primitives-Cairo-Benchmarks' );
 			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' 'VM-Plugins-Primitives-Overrides-Collections' );
 			group: 'OverridesTests' with: #( 'VM-Plugins-Primitives-Overrides-Tests' );
+			group: 'Services' with: #( 'VM-Plugins-Services' );
+			group: 'Async' with: #( 'AsyncJobs' );
+			group: 'AsyncTests' with: #( 'AsyncJobs-Tests' );
 			group: 'default' with: #( 'Core' 'Tests' ).
 		spec postLoadDoIt: #overridesPostLoad ].
 	"ChunkReadStream's loop is #basicNextChunk in Pharo 12 and 13, #next in Pharo 14 and later; the sources are read by SourceFileArray in Pharo 12 and 13, by FilesSourcesManager in Pharo 14 and later"

@@ -1,0 +1,441 @@
+"
+I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm: `include/pharovm/asyncJobs.h`, `src/common/sqAsyncJobs.c`, `plugins/AsyncJobsPlugin`, `docs/AsyncJobs.md`), on my class side. A plugin describes long native work as steps over a state it owns; natively the VM runs them on a pool of threads (`min(4, CPUs)` by default), with `threads: 0` and on WebAssembly in slices on the VM thread; the image sees one `AsyncJob` per job.
+
+- `isAvailable`: the VM has the `AsyncJobsPlugin` (protocol 1); else every submit signals `AsyncJobsUnavailable`;
+- `threads`, `threads:` (0..64, nil for the VM's default; 0 is slice mode: my stepper runs the steps at `Processor userBackgroundPriority`, 20 ms at a time), `info` (a Dictionary: the VM's counters and mine);
+- `newJobFor: anOwner`: a new `AsyncJob`, registered under a fresh key before the owner's submit primitive runs (`AsyncJob>>#submitWith:`); its owner answers `collectAsyncJob:` (the result, collected once from the plugin's C state) and `errorTextFor:` (the text of a failure code);
+- `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks;
+- `ensureDispatcher`: every submit and every wait sends it, so that a dispatcher that was terminated (by the debugger, by a user) comes back.
+
+The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe); when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
+
+`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key, `Held` the jobs that have `whenDone:` blocks (held until their blocks run). `Lock`, a Mutex, guards them and the configuration.
+
+I am a system class of the SessionManager: at a resuming start (`startUp: true`) the VM has no trace of the jobs of the earlier session; I forget them, mark them stale (their waiters wake and get `AsyncJobStale`), and, when the earlier session had configured the pool, register a fresh semaphore, configure the pool again (with `threads:` as it was set) and start a fresh dispatcher (and stepper). Each `AsyncJob` holds the token of its session (`session`) and never passes an id of an earlier session to the VM. A save while jobs run needs nothing: their inputs and outputs are C memory. Nothing is done at quit: the threads end with the process.
+"
+Class {
+	#name : 'AsyncJobs',
+	#superclass : 'Object',
+	#classVars : [
+		'Available',
+		'Dispatcher',
+		'Held',
+		'Ids',
+		'Jobs',
+		'Lock',
+		'Mode',
+		'NextKey',
+		'PoolIndex',
+		'PoolSemaphore',
+		'Session',
+		'SessionOf',
+		'Stepper',
+		'StepperSemaphore',
+		'Threads'
+	],
+	#category : 'AsyncJobs',
+	#package : 'AsyncJobs'
+}
+
+{ #category : 'waiting' }
+AsyncJobs class >> checkMayWait [
+	"Signal an error when the active process must not block waiting for a job: AsyncJobError in my dispatcher (nothing would deliver the end of the job), VMWaitInCallback on WebAssembly inside an FFI callback (no step runs until the callback returns)"
+
+	Processor activeProcess == Dispatcher ifTrue: [
+		AsyncJobError signal: 'a wait in the dispatcher of AsyncJobs, which delivers the ends of the jobs, would never end' ].
+	VMServices checkMayWait
+]
+
+{ #category : 'owner protocol' }
+AsyncJobs class >> collectAsyncJob: aJob [
+	"The result of a probe job: the value of its record (its progress in microseconds for #spin and #sleep, 0 for #noop)"
+
+	^ aJob finishedValue
+]
+
+{ #category : 'private' }
+AsyncJobs class >> critical: aBlock [
+
+	^ (Lock ifNil: [ Lock := Mutex new ]) critical: aBlock
+]
+
+{ #category : 'private' }
+AsyncJobs class >> dispatchOn: aSemaphore [
+	"The loop of the dispatcher: drain the completion ring, then wait until the VM signals that it is no longer empty"
+
+	| buffer |
+	buffer := Array new: 3 * 1024.
+	[
+	[ self drainInto: buffer ]
+		on: AsyncJobError
+		do: [ :error | error return: nil ].
+	aSemaphore wait ] repeat
+]
+
+{ #category : 'testing' }
+AsyncJobs class >> dispatcher: aProcess during: aBlock [
+	"The value of aBlock, while aProcess counts as my dispatcher, for the tests (the running dispatcher goes on)"
+
+	| saved |
+	saved := Dispatcher.
+	Dispatcher := aProcess.
+	^ aBlock ensure: [ Dispatcher := saved ]
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> dispatcherProcess [
+	"The process that delivers the ends of the jobs, or nil before the first submit of the session"
+
+	^ Dispatcher
+]
+
+{ #category : 'private' }
+AsyncJobs class >> drainInto: anArray [
+	"Deliver every record of the completion ring"
+
+	| n |
+	[
+	n := AsyncJobsPrimitives primNextFinishedInto: anArray.
+	n > 0 ] whileTrue: [
+		1 to: n do: [ :index |
+			self
+				finished: (anArray at: 3 * index - 2)
+				state: (anArray at: 3 * index - 1)
+				value: (anArray at: 3 * index) ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> ensureConfiguredLocked [
+	"Register the pool's semaphore and configure the pool, once per session; signal AsyncJobsUnavailable without the plugin"
+
+	self isAvailableLocked ifFalse: [ ^ AsyncJobsUnavailable signal ].
+	PoolIndex ifNotNil: [ ^ self ].
+	PoolSemaphore := Semaphore new.
+	PoolIndex := Smalltalk registerExternalObject: PoolSemaphore.
+	[
+	AsyncJobsPrimitives primConfigureThreads: (Threads ifNil: [ -1 ]) semaphoreIndex: PoolIndex.
+	Mode := AsyncJobsPrimitives primInfo at: 3 ] ifCurtailed: [
+		Smalltalk unregisterExternalObject: PoolSemaphore.
+		PoolSemaphore := PoolIndex := nil ]
+]
+
+{ #category : 'dispatcher' }
+AsyncJobs class >> ensureDispatcher [
+	"Configure the pool for this session if needed, and start the dispatcher (and, in slice mode, the stepper) unless it runs. Every submit and every wait sends it. Signal AsyncJobsUnavailable without the plugin"
+
+	self critical: [
+		self ensureConfiguredLocked.
+		(Dispatcher isNil or: [ Dispatcher isTerminated ]) ifTrue: [ Dispatcher := self newDispatcher ].
+		Mode = 2
+			ifTrue: [ (Stepper isNil or: [ Stepper isTerminated ]) ifTrue: [ Stepper := self newStepper ] ]
+			ifFalse: [ self stopStepper ] ]
+]
+
+{ #category : 'owner protocol' }
+AsyncJobs class >> errorTextFor: anInteger [
+	"The text of the failure of a probe job"
+
+	^ 'the probe failed with the code ' , anInteger printString
+]
+
+{ #category : 'private' }
+AsyncJobs class >> finished: key state: stateCode value: anInteger [
+	"Deliver a record of the completion ring"
+
+	| job id |
+	self critical: [
+		job := Jobs at: key ifAbsent: [ nil ].
+		Jobs removeKey: key ifAbsent: [ nil ].
+		id := Ids removeKey: key ifAbsent: [ nil ] ].
+	job ifNil: [
+		"the image collected the job (or discarded it, which forgot its id)"
+		id ifNotNil: [ AsyncJobsPrimitives primDiscard: id ].
+		^ self ].
+	job finishedWith: stateCode value: anInteger.
+	(id notNil and: [ job discardsWhenFinished ]) ifTrue: [ job discardFinished ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> forget: aJob [
+	"Remove aJob from my tables (a failed submit, a discard)"
+
+	self critical: [
+		Jobs ifNotNil: [
+			(Jobs at: aJob key ifAbsent: [ nil ]) == aJob ifTrue: [ Jobs removeKey: aJob key ].
+			Ids removeKey: aJob key ifAbsent: [ nil ].
+			Held remove: aJob ifAbsent: [ nil ] ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> hold: aJob [
+	"Keep aJob until its whenDone: blocks ran (the lock is held)"
+
+	Held add: aJob
+]
+
+{ #category : 'class initialization' }
+AsyncJobs class >> initialize [
+
+	Lock ifNil: [ Lock := Mutex new ].
+	NextKey ifNil: [ NextKey := 0 ].
+	SessionManager default registerSystemClassNamed: self name
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> info [
+	"The pool, as a Dictionary: the VM's counters (#protocol #version #mode #threads #maxThreads #cpus #queued #running #finished #submitted #completed #semaphore #ringHighWater; #finished counts the finished jobs not discarded) and mine (#jobs: the keys registered, #ids, #held)"
+
+	| slots info |
+	slots := AsyncJobsPrimitives primInfo ifNil: [ ^ AsyncJobsUnavailable signal ].
+	info := Dictionary new.
+	#( #protocol #version #mode #threads #maxThreads #cpus #queued #running #finished #submitted #completed #semaphore #ringHighWater )
+		doWithIndex: [ :name :index | info at: name put: (slots at: index) ].
+	info at: #mode put: (#( #threads #slices #wasm ) at: (slots at: 3) ifAbsent: [ slots at: 3 ]).
+	self critical: [
+		self session.
+		info
+			at: #jobs put: Jobs size;
+			at: #ids put: Ids size;
+			at: #held put: Held size ].
+	^ info
+]
+
+{ #category : 'testing' }
+AsyncJobs class >> isAvailable [
+	"True when the VM has the AsyncJobsPlugin, protocol 1 (asked once per session)"
+
+	^ self critical: [ self isAvailableLocked ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> isAvailableLocked [
+
+	self session.
+	^ Available ifNil: [
+		  Available := AsyncJobsPrimitives primInfo
+			               ifNil: [ false ]
+			               ifNotNil: [ :info | (info at: 1) = 1 ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> kickStepper [
+	"Wake the stepper (slice mode): jobs were submitted"
+
+	StepperSemaphore ifNotNil: [ :semaphore | semaphore isSignaled ifFalse: [ semaphore signal ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> newDispatcher [
+
+	| semaphore process |
+	semaphore := PoolSemaphore.
+	process := [ self dispatchOn: semaphore ] newProcess.
+	process
+		priority: Processor lowIOPriority;
+		name: 'AsyncJobs dispatcher'.
+	process resume.
+	^ process
+]
+
+{ #category : 'jobs' }
+AsyncJobs class >> newJobFor: anOwner [
+	"A new AsyncJob of anOwner, registered under a fresh key; the owner then submits it (AsyncJob>>#submitWith:) and collects its result (anOwner collectAsyncJob: aJob) once it is done. Signal AsyncJobsUnavailable without the plugin"
+
+	^ self newJobFor: anOwner collects: true
+]
+
+{ #category : 'jobs' }
+AsyncJobs class >> newJobFor: anOwner collects: aBoolean [
+	"A new AsyncJob of anOwner, registered under a fresh key; when aBoolean is false nothing is to be collected from the C side, which is discarded as soon as the job finishes"
+
+	| job |
+	self ensureDispatcher.
+	job := AsyncJob new.
+	self critical: [
+		NextKey := NextKey + 1.
+		job
+			setKey: NextKey
+			owner: anOwner
+			session: Session
+			collects: aBoolean.
+		Jobs at: NextKey put: job ].
+	^ job
+]
+
+{ #category : 'private' }
+AsyncJobs class >> newStepper [
+
+	| semaphore process |
+	semaphore := StepperSemaphore := Semaphore new.
+	process := [ self stepOn: semaphore ] newProcess.
+	process
+		priority: Processor userBackgroundPriority;
+		name: 'AsyncJobs stepper'.
+	process resume.
+	^ process
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> poolSemaphore [
+	"The external semaphore that the VM signals when jobs finished (registered once per session), or nil"
+
+	^ PoolSemaphore
+]
+
+{ #category : 'jobs' }
+AsyncJobs class >> probe: kind arg: anInteger [
+	"A submitted probe job of the AsyncJobsPlugin: kind #noop, #spin or #sleep anInteger microseconds (#sleep not on WebAssembly), #fail with the code anInteger negated (anInteger >= 1). Its result is its value"
+
+	| code |
+	code := #( #noop #spin #sleep #fail ) indexOf: kind.
+	code = 0 ifTrue: [ ^ self error: 'the probe kinds are #noop #spin #sleep #fail' ].
+	^ (self newJobFor: self collects: false) submitWith: [ :key |
+		  AsyncJobsPrimitives primSubmitProbe: code - 1 arg: anInteger key: key ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> release: aJob [
+	"aJob's whenDone: blocks are taken (the lock is held)"
+
+	Held ifNotNil: [ Held remove: aJob ifAbsent: [ nil ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> resetSession [
+	"Forget the jobs, the semaphore and the processes of an earlier session (the lock is held, or the image is starting); the jobs are marked stale. Answer whether the earlier session had configured the pool"
+
+	| old configured |
+	old := IdentitySet new.
+	Jobs ifNotNil: [ Jobs valuesDo: [ :each | each ifNotNil: [ old add: each ] ] ].
+	Held ifNotNil: [ old addAll: Held ].
+	configured := PoolIndex notNil.
+	self stopProcesses.
+	PoolSemaphore ifNotNil: [ :semaphore | Smalltalk unregisterExternalObject: semaphore ].
+	PoolSemaphore := PoolIndex := nil.
+	Available := Mode := nil.
+	Jobs := WeakValueDictionary new.
+	Ids := Dictionary new.
+	Held := IdentitySet new.
+	NextKey ifNil: [ NextKey := 0 ].
+	Session := Object new.
+	SessionOf := Smalltalk session.
+	old do: [ :each | each beStale ].
+	^ configured
+]
+
+{ #category : 'private' }
+AsyncJobs class >> session [
+	"The token of this session, which every AsyncJob of this session holds; a new one, and the jobs of the earlier one stale, when the image started again"
+
+	SessionOf == Smalltalk session ifFalse: [
+		self critical: [ SessionOf == Smalltalk session ifFalse: [ self resetSession ] ] ].
+	^ Session
+]
+
+{ #category : 'system startup' }
+AsyncJobs class >> shutDown: quitting [
+	"Nothing: the jobs' inputs and outputs are C memory, which a save does not touch, and the threads end with the process"
+]
+
+{ #category : 'system startup' }
+AsyncJobs class >> startUp: resuming [
+	"At a resuming start the VM has no trace of the earlier session's jobs: mark them stale (their waiters wake and get AsyncJobStale), and when that session had configured the pool, configure it again with a fresh semaphore and start a fresh dispatcher"
+
+	resuming ifFalse: [ ^ self ].
+	(self critical: [ self resetSession ]) ifTrue: [
+		[ self ensureDispatcher ]
+			on: AsyncJobError
+			do: [ :error | error return: nil ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> stepOn: aSemaphore [
+	"The loop of the stepper (slice mode, threads: 0): run steps 20 ms at a time while jobs are runnable, then wait for a submit"
+
+	[
+	[ (AsyncJobsPrimitives primRunSlice: 20) > 0 ] whileTrue: [ Processor yield ].
+	aSemaphore wait ] repeat
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> stepperProcess [
+	"The process that runs the steps in slice mode (threads: 0), or nil"
+
+	^ Stepper
+]
+
+{ #category : 'private' }
+AsyncJobs class >> stopProcesses [
+
+	Dispatcher ifNotNil: [ :process | process == Processor activeProcess ifFalse: [ process terminate ] ].
+	Dispatcher := nil.
+	self stopStepper
+]
+
+{ #category : 'private' }
+AsyncJobs class >> stopStepper [
+
+	Stepper ifNotNil: [ :process | process == Processor activeProcess ifFalse: [ process terminate ] ].
+	Stepper := StepperSemaphore := nil
+]
+
+{ #category : 'private' }
+AsyncJobs class >> submitted: aJob [
+	"The owner's submit primitive answered aJob's id: keep it under its key, so that the dispatcher can discard the job if the image collects it. When the record came first (the job finished before the submitter went on), discard the C side now if nothing is to be collected"
+
+	| registered |
+	registered := self critical: [
+		              (Jobs notNil and: [ (Jobs at: aJob key ifAbsent: [ nil ]) == aJob ])
+			              ifTrue: [
+				              Ids at: aJob key put: aJob id.
+				              true ]
+			              ifFalse: [ false ] ].
+	(registered not and: [ aJob isDone and: [ aJob discardsWhenFinished ] ]) ifTrue: [ aJob discardFinished ].
+	Mode = 2 ifTrue: [ self kickStepper ]
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> threads [
+	"The threads of the pool: 0 in slice mode and on WebAssembly, and without the plugin"
+
+	^ (AsyncJobsPrimitives primInfo ifNil: [ ^ 0 ]) at: 4
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> threadsSetting [
+	"The threads set by threads: (kept for the next sessions), or nil for the VM's default"
+
+	^ Threads
+]
+
+{ #category : 'accessing' }
+AsyncJobs class >> threads: anIntegerOrNil [
+	"Set the threads of the pool: 0..64 (0: slice mode, my stepper runs the steps on the VM thread), or nil for the VM's default, min(4, CPUs). Kept for the next sessions too. Signal AsyncJobsUnavailable without the plugin"
+
+	(anIntegerOrNil isNil or: [ anIntegerOrNil isInteger and: [ anIntegerOrNil between: 0 and: 64 ] ])
+		ifFalse: [ ^ self error: 'the threads of the pool are 0 to 64, or nil' ].
+	self critical: [
+		| threads |
+		Threads := anIntegerOrNil.
+		self ensureConfiguredLocked.
+		threads := anIntegerOrNil ifNil: [ 4 min: (AsyncJobsPrimitives primInfo at: 6) ].
+		AsyncJobsPrimitives primConfigureThreads: threads semaphoreIndex: -1.
+		Mode := AsyncJobsPrimitives primInfo at: 3 ].
+	self ensureDispatcher.
+	self kickStepper
+]
+
+{ #category : 'class initialization' }
+AsyncJobs class >> unload [
+	"Stop the processes, tell the VM to signal no semaphore, and leave the SessionManager"
+
+	self critical: [
+		self stopProcesses.
+		PoolSemaphore ifNotNil: [ :semaphore |
+			[ AsyncJobsPrimitives primConfigureThreads: -1 semaphoreIndex: 0 ]
+				on: AsyncJobError
+				do: [ :error | error return: nil ].
+			Smalltalk unregisterExternalObject: semaphore ].
+		PoolSemaphore := PoolIndex := nil ].
+	SessionManager default unregisterClassNamed: self name
+]

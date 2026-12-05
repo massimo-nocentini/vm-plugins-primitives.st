@@ -1,9 +1,10 @@
 # vm-plugins-primitives.st
 
-The Smalltalk side of two plugins of the Pharo VM (Pharo 12 to 15):
+The Smalltalk side of plugins of the Pharo VM (Pharo 12 to 15):
 
 - the **UtilsPlugin**: five small features in C, each with a Smalltalk twin that answers the same bits when the VM has no plugin;
 - the **CairoPlugin**: Athens drawing through cairo with named primitives instead of the callouts of the FFI, opt-in (see [CairoPlugin](#cairoplugin));
+- the **AsyncJobsPlugin**: the image's half of the asynchronous jobs of the VM core (`AsyncJobs`, `AsyncJob`), and the services that the Smalltalk sides of several plugins share (`VMServices mayWait`, `VMWaitInCallback`), opt-in (see [AsyncJobs](#asyncjobs));
 - **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, MD5Plugin, Matrix2x3Plugin, ZipPlugin, the LargeIntegers plugin's gcd, the MiscPrimitivePlugin's hash of strings, and the UtilsPlugin's printing and reading of numbers, blocks of SHA-256 and splitting of strings), and Smalltalk code that computes the same answers in fewer steps (a reading of the sources files that keeps its buffer, the regex matcher, the arithmetic of dates, the copies of the runs of Texts, the enumerations of Dictionaries, Sets and Bags that build a new one, the lookup of the package of a category, the index of a special selector in the searches of senders and references), opt-in (see [Overrides](#overrides)).
 
 ```smalltalk
@@ -13,7 +14,7 @@ Metacello new
 	load
 ```
 
-The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, and the groups of the overrides, `Overrides` and `OverridesTests`, are in no other group: they load only when named.
+The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, the groups of the overrides, `Overrides` and `OverridesTests`, and those of the asynchronous jobs, `Services` (`VM-Plugins-Services`), `Async` (`AsyncJobs`, which requires `VM-Plugins-Services`) and `AsyncTests` (`AsyncJobs-Tests`), are in no other group: they load only when named. (Metacello refuses a group with the name of a package: the group of the package `AsyncJobs` is `Async`.)
 
 The plugin is built by [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm), in `plugins/UtilsPlugin`, where this repository is the submodule `plugins/UtilsPlugin/vm-plugins-primitives.st`. Its `docs/UtilsPlugin.md` is the contract: the semantics, the primitives, the tests and the speed.
 
@@ -310,6 +311,43 @@ Metacello new
     Keep the packages of dates loaded, or go back to an image saved before loading them.
   - Unloading the package of the hash of strings: Pharo then has no `String class>>#stringHash:initialHash:`, whose senders raise MessageNotUnderstood: `Path>>#hash` (Sets and Dictionaries of Paths and FileReferences), `MCMethodDefinition>>#hash` (so Monticello and Metacello can load nothing more), `MCClassTraitDefinition>>#hash` and Metacello's registrations. That happens after removing that method alone (`MCMethodDefinition>>#unload`) and after unloading `VM-Plugins-Primitives-Overrides-StringHash`, which also removes `WideString class>>#stringHash:initialHash:` and `WideSymbol class>>#stringHash:initialHash:`, so that `String>>#hash` of a WideString or a WideSymbol raises MessageNotUnderstood too (checked in Pharo 15, also after a restart). Removing the two copies alone leaves the same answers. Keep `VM-Plugins-Primitives-Overrides-StringHash` loaded, or go back to an image saved before loading it.
 - **Upgrading** an image that loaded an earlier version with the package `VM-Plugins-Primitives-Overrides-Pharo13` (loaded in Pharo 13 and later, now replaced by `-Pharo12` for Pharo 12 and 13 and `-Pharo14` for Pharo 14 and later): Metacello keeps the baseline it loaded, which names `-Pharo13`, and stops with `NotFound`. Add `get` before `load:` so that it reads the new baseline. After the load, the baseline gives Pharo 13 its own `ChunkReadStream>>#next` back (the old package held the one of Pharo 14, which reads `]lang[` tags otherwise) and removes the emptied `-Pharo13` (`VMPrimitiveOverrides class>>#forgetPharo13Package`).
+
+## AsyncJobs
+
+The image's half of the asynchronous jobs of the VM core (pharo-vm: `include/pharovm/asyncJobs.h`, `src/common/sqAsyncJobs.c`, `plugins/AsyncJobsPlugin`). A plugin describes long native work as steps over a state it owns; natively the VM runs them on a pool of threads (`min(4, CPUs)` by default, settable 0 to 64), with `threads: 0` and on WebAssembly in slices on the VM thread; the image sees one `AsyncJob` per job. The plugins with jobs of their own (the ZstdPlugin, to come) build on it; the `AsyncJobsPlugin` itself has only the generic primitives and probe jobs.
+
+```smalltalk
+Metacello new
+	baseline: 'VMPluginsPrimitives';
+	repository: 'github://massimo-nocentini/vm-plugins-primitives.st:master/src';
+	load: #( 'Async' 'AsyncTests' )
+```
+
+```smalltalk
+AsyncJobs isAvailable.				"the VM has the AsyncJobsPlugin"
+AsyncJobs threads.					"4 on a machine of 4 CPUs or more; 0 on WebAssembly"
+AsyncJobs threads: 0.				"slice mode: a stepper process runs the steps, 20 ms at a time"
+AsyncJobs info.						"a Dictionary: #queued #running #finished #submitted #completed ... and #jobs #held"
+
+(AsyncJobs probe: #spin arg: 2000) wait.	"2000 or a little more: a job of the plugin that spun 2 ms on a thread"
+(AsyncJobs probe: #fail arg: 5) wait.		"AsyncJobFailed: code -5"
+
+| job |
+job := AsyncJobs probe: #sleep arg: 1000000.
+job state.							"#queued or #running, asked to the VM"
+job waitTimeout: 10.				"false: not finished within 10 ms"
+job whenDone: [ :done | Transcript show: done state printString; cr ].	"in a new process, at the caller's priority"
+job cancel.							"true; the job still reports once"
+job wait.							"AsyncJobCancelled"
+```
+
+- **An owner** (the Smalltalk side of a plugin) makes a job with `AsyncJobs newJobFor: anOwner`, submits it with `job submitWith: [ :key | ... its submit primitive with key ... ]` (the key is registered before the primitive runs, so that the end of a job that finishes at once is never lost), and answers `collectAsyncJob: aJob` (the result, from the plugin's C state: `result` and `wait` send it once, in the calling process, then discard the C side) and `errorTextFor: code` (the text of `AsyncJobFailed`). `AsyncJobsPrimitives class>>#signalSubmitFailure:in:` maps the failures of a submit primitive: `AsyncJobsLimit` (65,536 jobs, finished ones not discarded included), `AsyncJobsUnavailable`, `AsyncJobError` (the plugin being unloaded, no C memory).
+- **The dispatcher**: the VM signals one external semaphore when jobs finished; a process at `Processor lowIOPriority` drains the completion ring (up to 1,024 records at a time) and, for each job, stores its end, wakes its waiters, forks its `whenDone:` blocks and removes its key from the tables (10,000 pipelined jobs leave them empty), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe). When the image collected the `AsyncJob`, it discards the C side. It runs no code of an owner or of a user, and signals no error of a job: `wait` and `result` do, in the waiting process. Every submit and every wait restarts it if it was terminated; a wait inside it signals `AsyncJobError`.
+- **Waits**: several processes may wait for one job; a terminated waiter cancels nothing. On WebAssembly a wait inside an FFI callback signals `VMWaitInCallback` (`VMServices mayWait` is false while any callback runs: no step runs until it returns); `waitTimeout:` signals nothing.
+- **Unload**: `Smalltalk vm unloadModule: 'AsyncJobsPlugin'` cancels its jobs (value -4); their waiters get `AsyncJobCancelled`, their ids are not found any more.
+- **Save and restart**: `AsyncJobs` is a system class of the SessionManager. A save while jobs run needs nothing (their inputs and outputs are C memory). At a resuming start the jobs of the earlier session are stale: their waiters wake and get `AsyncJobStale` (`isFromEarlierSession` true), a new pool semaphore is registered and a new dispatcher started; no id of an earlier session is ever passed to the VM.
+
+`AsyncJobs-Tests` runs on the probe jobs of the plugin (noop, spin, sleep, fail) and skips without it, but for the unavailable case. The real save and restart are checked by pharo-vm's `tests/async/restart.st`, run twice on a copy of an image.
 
 ## Notes on the UtilsPlugin
 
