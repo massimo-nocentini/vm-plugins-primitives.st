@@ -296,6 +296,44 @@ AsyncJobsTest >> testOrphanDiscarded [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testDeliveredOrphanDiscarded [
+	"A job whose owner collects, delivered done and then dropped without result or discard (only polled with waitTimeout:), is discarded when the image collects it: its finalizer frees the C side"
+
+	| before |
+	self requirePlugin.
+	self idle.
+	before := AsyncJobs info.
+	1 to: 20 do: [ :i | self assert: ((owner probe: 0 arg: 0) waitTimeout: 5000) ].
+	self waitUntil: [
+		Smalltalk garbageCollect.
+		(AsyncJobs info at: #finished) = 0 ].
+	self assert: (AsyncJobs info at: #completed) - (before at: #completed) >= 20.
+	self assert: owner collections equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testCollectedJobDisarmsItsFinalizer [
+	"A job whose result was collected, or that was discarded, disarms its finalizer: the finalizer, run after its C side was freed, discards nothing (the VM's counters do not move, and no id of a later job could be hit)"
+
+	| job finalizer |
+	self requirePlugin.
+	self idle.
+	job := owner probe: 0 arg: 0.
+	self assert: (job waitTimeout: 5000).
+	finalizer := job instVarNamed: #backstop.
+	self assert: finalizer id equals: job id.
+	self assert: job result equals: { #collected. 0 }.
+	self assert: finalizer id isNil.
+	job := owner probe: 0 arg: 0.
+	self assert: (job waitTimeout: 5000).
+	finalizer := job instVarNamed: #backstop.
+	job discard.
+	self assert: finalizer id isNil.
+	finalizer finalize.
+	self assert: (AsyncJobs info at: #finished) equals: 0
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testProbeKinds [
 
 	self requirePlugin.

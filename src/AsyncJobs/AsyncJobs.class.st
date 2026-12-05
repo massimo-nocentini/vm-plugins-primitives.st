@@ -7,7 +7,7 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 - `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks;
 - `ensureDispatcher`: every submit and every wait sends it, so that a dispatcher that was terminated (by the debugger, by a user) comes back.
 
-The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe); when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
+The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
 
 `Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key, `Held` the jobs that have `whenDone:` blocks (held until their blocks run). `Lock`, a Mutex, guards them and the configuration.
 
@@ -152,7 +152,10 @@ AsyncJobs class >> finished: key state: stateCode value: anInteger [
 		id ifNotNil: [ AsyncJobsPrimitives primDiscard: id ].
 		^ self ].
 	job finishedWith: stateCode value: anInteger.
-	(id notNil and: [ job discardsWhenFinished ]) ifTrue: [ job discardFinished ]
+	id ifNil: [ ^ self ]. "the submitter goes on with the id (submitted:)"
+	job discardsWhenFinished
+		ifTrue: [ job discardFinished ]
+		ifFalse: [ job registerBackstop ]
 ]
 
 { #category : 'private' }
@@ -390,7 +393,10 @@ AsyncJobs class >> submitted: aJob [
 				              Ids at: aJob key put: aJob id.
 				              true ]
 			              ifFalse: [ false ] ].
-	(registered not and: [ aJob isDone and: [ aJob discardsWhenFinished ] ]) ifTrue: [ aJob discardFinished ].
+	(registered not and: [ aJob isDone ]) ifTrue: [
+		aJob discardsWhenFinished
+			ifTrue: [ aJob discardFinished ]
+			ifFalse: [ aJob registerBackstop ] ].
 	Mode = 2 ifTrue: [ self kickStepper ]
 ]
 
