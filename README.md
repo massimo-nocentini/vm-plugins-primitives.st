@@ -5,6 +5,7 @@ The Smalltalk side of plugins of the Pharo VM (Pharo 12 to 15):
 - the **UtilsPlugin**: five small features in C, each with a Smalltalk twin that answers the same bits when the VM has no plugin;
 - the **CairoPlugin**: Athens drawing through cairo with named primitives instead of the callouts of the FFI, opt-in (see [CairoPlugin](#cairoplugin));
 - the **AsyncJobsPlugin**: the image's half of the asynchronous jobs of the VM core (`AsyncJobs`, `AsyncJob`), and the services that the Smalltalk sides of several plugins share (`VMServices mayWait`, `VMWaitInCallback`), opt-in (see [AsyncJobs](#asyncjobs));
+- the **callback kit**: the image's half of `plugins/CallbackKit`, with which a plugin's library calls back into the image in the middle of a primitive (`CallbackKitOperation`, `CallbackKitRegistry`), opt-in (see [CallbackKit](#callbackkit));
 - **overrides** of methods of Pharo that make them use primitives the VM already has (TimSortPlugin, SimdUTFPlugin, MD5Plugin, Matrix2x3Plugin, ZipPlugin, the LargeIntegers plugin's gcd, the MiscPrimitivePlugin's hash of strings, and the UtilsPlugin's printing and reading of numbers, blocks of SHA-256 and splitting of strings), and Smalltalk code that computes the same answers in fewer steps (a reading of the sources files that keeps its buffer, the regex matcher, the arithmetic of dates, the copies of the runs of Texts, the enumerations of Dictionaries, Sets and Bags that build a new one, the lookup of the package of a category, the index of a special selector in the searches of senders and references), opt-in (see [Overrides](#overrides)).
 
 ```smalltalk
@@ -14,7 +15,7 @@ Metacello new
 	load
 ```
 
-The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, the groups of the overrides, `Overrides` and `OverridesTests`, and those of the asynchronous jobs, `Services` (`VM-Plugins-Services`), `Async` (`AsyncJobs`, which requires `VM-Plugins-Services`) and `AsyncTests` (`AsyncJobs-Tests`), are in no other group: they load only when named. (Metacello refuses a group with the name of a package: the group of the package `AsyncJobs` is `Async`.)
+The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, the groups of the overrides, `Overrides` and `OverridesTests`, and those of the asynchronous jobs, `Services` (`VM-Plugins-Services`), `Async` (`AsyncJobs`, which requires `VM-Plugins-Services`) and `AsyncTests` (`AsyncJobs-Tests`), are in no other group: they load only when named. The callback kit's groups, `Callbacks` (`CallbackKit`) and `CallbacksTests` (`CallbackKit-Tests`), are in no other group either. (Metacello refuses a group with the name of a package: the group of the package `AsyncJobs` is `Async`, that of `CallbackKit` is `Callbacks`.)
 
 The plugin is built by [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm), in `plugins/UtilsPlugin`, where this repository is the submodule `plugins/UtilsPlugin/vm-plugins-primitives.st`. Its `docs/UtilsPlugin.md` is the contract: the semantics, the primitives, the tests and the speed.
 
@@ -351,6 +352,38 @@ job wait.							"AsyncJobCancelled"
 - **Save and restart**: `AsyncJobs` is a system class of the SessionManager. A save while jobs run needs nothing (their inputs and outputs are C memory). At a resuming start the jobs of the earlier session are stale: their waiters wake and get `AsyncJobStale` (`isFromEarlierSession` true), a new pool semaphore is registered and a new dispatcher started; no id of an earlier session is ever passed to the VM.
 
 `AsyncJobs-Tests` runs on the probe jobs of the plugin (noop, spin, sleep, fail) and skips without it, but for the unavailable case. The real save and restart are checked by pharo-vm's `tests/async/restart.st`, run twice on a copy of an image.
+
+## CallbackKit
+
+The image's half of the callback kit (pharo-vm: `plugins/CallbackKit`, `docs/CallbackKit.md`). A callback-capable primitive runs its library call on a C stack of its own; when the library calls back (a SQL function or collation, a regex callout), the primitive answers the operation object instead of a result, the calling process evaluates the request's block, and the image sends the same primitive again, which gives the answer to the library. The block therefore runs **in the caller**: its exception handlers, its debugger, its Mutexes and its `terminate` are the caller's, as in a `collect:`. The `Callbacks` group of sqlite.st (functions, aggregates, collations, the authorizer, the progress block) and the `Callouts` group of pcre2.st build on it.
+
+```smalltalk
+Metacello new
+	baseline: 'VMPluginsPrimitives';
+	repository: 'github://massimo-nocentini/vm-plugins-primitives.st:master/src';
+	load: #( 'Callbacks' 'CallbacksTests' )
+```
+
+```smalltalk
+"what a plugin's Smalltalk side does, here with the test plugin's primitive"
+| op |
+op := CallbackKitOperation
+	primitives: CallbackKitTestPrimitives
+	registry: (CallbackKitRegistry with: [ :i | i * i ]).
+op run: [ CallbackKitTestPrimitives primCallN: 10 tag: 1 op: op ].	"385: the library asked the block 10 times"
+
+CallbackKit backendFor: CallbackKitTestPrimitives.	"#coroutine natively; #none on WebAssembly"
+CallbackKit infoFor: CallbackKitTestPrimitives.	"a Dictionary: #backend #live #maxLive #callbacks #aborts #stacks #layoutVersion #switch"
+```
+
+- **`CallbackKitOperation>>#run: aSendBlock`** sends the primitive (aSendBlock, with the operation as its last argument), and while it answers the operation evaluates the pending request's block (`registry at: requestTag`) with its values and sends it again; it answers the primitive's result once the library returned. The plugin numbers the requests and refuses an answer whose number is not the pending one. The operation's slots are read by the plugins by index (layout version 1: `id primitives buffers requestTag requestArgs requestSeq answer answerSeq wideProto registry session`, then the image's own `closed`). A request that found no room in object memory comes back with the bytes it needs; `run:` then collects garbage, grows memory if needed, and sends again. An operation is fresh again once its primitive returned, and may be run again.
+- **Errors**: an exception the block does not handle reaches the caller unchanged, with the block on its stack, and Proceed returns into the block. When the caller unwinds before the end (an error handled outside, a non-local return, `terminate`, the Restart of `run:` or of a frame below it), `run:` closes the operation: the library gets abort answers and its result is discarded. The kit's own failures are `CallbackKitBadAnswer` (a block answered a value of a kind the request does not accept), `CallbackKitTooDeep` (64 live operations in the plugin), `CallbackKitAborted` (the operation was closed while its caller was in a block, by the block or by another process), `CallbackKitStale` (see below), `CallbackKitUnavailable` (no backend: WebAssembly, 32-bit VMs, processes with shadow stacks, `PHARO_CBK_BACKEND=none`; or no plugin) and `CallbackKitWrongThread`; the operation is closed before any of them is signalled. A plugin's primitive method sends `failed:` to the operation with the error code of a failure it does not map itself.
+- **Nesting**: a block may start another operation, of the same plugin too: each has its own C stack, up to 64 live operations per plugin.
+- **The debugger**: the Restart of `answerPendingRequest` evaluates the block again for the same request; the Restart of `run:` (or of a frame below it) closes the operation and starts the library call again.
+- **Save and restart**: `CallbackKit` is a system class of the SessionManager. An image saved while a process was in a block goes on in that block after the restart, but the operation's C stack is gone: when the block returns, `CallbackKitStale` (`isFromEarlierSession` true) is signalled in the caller, and no primitive is ever sent with an id of the earlier session.
+- **`CallbackKitRegistry`** holds the blocks by index (the plugins keep only the indices); one per library handle (a SQLite connection, a PCRE2 match context).
+
+`CallbackKit-Tests` runs over the `CallbackKitTestPlugin` of the VM and skips without a backend, but for the unavailable cases. The real save and restart are checked by pharo-vm's `tests/callbackkit/restart.st`, run twice on a copy of an image.
 
 ## Notes on the UtilsPlugin
 
