@@ -1,0 +1,126 @@
+Extension { #name : 'Dictionary' }
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections' }
+Dictionary >> associationsSelect: aBlock [
+	"Evaluate aBlock with each of my associations as the argument. Collect
+	into a new dictionary, only those associations for which aBlock evaluates
+	to true."
+
+	"Override of Pharo's method (Collections-Unordered): for exactly a Dictionary or an IdentityDictionary, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedAssociationsSelect: makes the answer once, of its final size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs"
+
+	| newCollection |
+	(VMPrimitiveCollectionOverridesActive == true and: [
+		 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
+		^ self presizedAssociationsSelect: aBlock ].
+	newCollection := self copyEmpty.
+	self associationsDo:
+		[:each |
+		(aBlock value: each) ifTrue: [newCollection add: each]].
+	^newCollection
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections' }
+Dictionary >> collect: aBlock [
+	"Evaluate aBlock with each of my values as the argument.  Collect the
+	resulting values into a collection that is like me. Answer with the new
+	collection."
+
+	"Override of Pharo's method (Collections-Unordered): for exactly a Dictionary or an IdentityDictionary, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedCollect: makes the answer sized for my size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (31 s for 1,000,000 SmallIntegers: VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs"
+
+	| newCollection |
+	(VMPrimitiveCollectionOverridesActive == true and: [
+		 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
+		^ self presizedCollect: aBlock ].
+	newCollection := self copyEmpty.
+	self associationsDo:[:each |
+		newCollection at: each key put: (aBlock value: each value).
+	].
+	^newCollection
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections' }
+Dictionary >> reject: rejectBlock thenCollect: collectBlock [
+	"Optimized version of Collection>>#reject:thenCollect:"
+
+	"Override of Pharo's method (Collections-Unordered): Pharo's loop adds to a table that grows from 5 slots and takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). For exactly a Dictionary or an IdentityDictionary of more than 64 keys, when the global variable VMPrimitiveCollectionOverridesActive is true, the second loop below is Pharo's, counting the keys it puts: at the 64th, presizedReject:thenCollect:from:to:into: makes the rest (it gathers the associations that at:put: would make, then adds them to the answer grown at once to the capacity they would grow it to). Otherwise the first loop, Pharo's unchanged, runs: smaller receivers, which never get there, pay nothing for the count (in the interpreter of the WebAssembly VM, a test of the count for each key put cost 5 % of select:thenCollect: of 10 keys)"
+
+	| newDictionary limit put |
+	tally = 0 ifTrue: [ ^ self copyEmpty ].
+	newDictionary := self copyEmpty.
+	(tally > 64 and: [
+		 VMPrimitiveCollectionOverridesActive == true and: [
+			 (limit := self class) == Dictionary or: [ limit == IdentityDictionary ] ] ]) ifFalse: [
+		1 to: array size do: [ :index |
+			| assoc |
+			assoc := array at: index.
+			assoc ifNotNil: [
+				(rejectBlock value: assoc value) ifFalse: [
+					newDictionary at: assoc key put: (collectBlock value: assoc value) ] ] ].
+		^ newDictionary ].
+	limit := array size.
+	put := 0.
+	1 to: limit do: [ :index |
+		| assoc |
+		assoc := array at: index.
+		assoc ifNotNil: [
+			(rejectBlock value: assoc value) ifFalse: [
+				newDictionary at: assoc key put: (collectBlock value: assoc value).
+				(put := put + 1) = 64 ifTrue: [
+					^ self presizedReject: rejectBlock thenCollect: collectBlock from: index + 1 to: limit into: newDictionary ] ] ] ].
+	^ newDictionary
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections' }
+Dictionary >> select: aBlock [
+
+	"Evaluate aBlock with each of my values as the argument. Collect into a new dictionary, only those associations for which aBlock evaluates to true.
+
+	```
+	d := Dictionary withAll: #(1 2 3 4 5). ""a Dictionary(1->1 2->2 3->3 4->4 5->5 )""
+	d select: [ :each | each even ]. ""a Dictionary(2->2 4->4 )""
+	```
+	"
+
+	"Override of Pharo's method (Collections-Unordered), also behind reject: (Collection>>#reject:): for exactly a Dictionary or an IdentityDictionary, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedSelect: makes the answer once, of its final size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs"
+
+	| newCollection |
+	(VMPrimitiveCollectionOverridesActive == true and: [
+		 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
+		^ self presizedSelect: aBlock ].
+	newCollection := self copyEmpty.
+	self associationsDo: [ :each |
+		(aBlock value: each value) ifTrue: [ newCollection add: each copy ] ].
+	^ newCollection
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections' }
+Dictionary >> select: selectBlock thenCollect: collectBlock [
+	"Optimized version of Collection>>#select:thenCollect:"
+
+	"Override of Pharo's method (Collections-Unordered): Pharo's loop adds to a table that grows from 5 slots and takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). For exactly a Dictionary or an IdentityDictionary of more than 64 keys, when the global variable VMPrimitiveCollectionOverridesActive is true, the second loop below is Pharo's, counting the keys it puts: at the 64th, presizedSelect:thenCollect:from:to:into: makes the rest (it gathers the associations that at:put: would make, then adds them to the answer grown at once to the capacity they would grow it to). Otherwise the first loop, Pharo's unchanged, runs: smaller receivers, which never get there, pay nothing for the count (in the interpreter of the WebAssembly VM, a test of the count for each key put cost 5 % of select:thenCollect: of 10 keys)"
+
+	| newDictionary limit put |
+	tally = 0 ifTrue: [ ^ self copyEmpty ].
+	newDictionary := self copyEmpty.
+	(tally > 64 and: [
+		 VMPrimitiveCollectionOverridesActive == true and: [
+			 (limit := self class) == Dictionary or: [ limit == IdentityDictionary ] ] ]) ifFalse: [
+		1 to: array size do: [ :index |
+			| assoc |
+			assoc := array at: index.
+			assoc ifNotNil: [
+				(selectBlock value: assoc value) ifTrue: [
+					newDictionary at: assoc key put: (collectBlock value: assoc value) ] ] ].
+		^ newDictionary ].
+	limit := array size.
+	put := 0.
+	1 to: limit do: [ :index |
+		| assoc |
+		assoc := array at: index.
+		assoc ifNotNil: [
+			(selectBlock value: assoc value) ifTrue: [
+				newDictionary at: assoc key put: (collectBlock value: assoc value).
+				(put := put + 1) = 64 ifTrue: [
+					^ self presizedSelect: selectBlock thenCollect: collectBlock from: index + 1 to: limit into: newDictionary ] ] ] ].
+	^ newDictionary
+]

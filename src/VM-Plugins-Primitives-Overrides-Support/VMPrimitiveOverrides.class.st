@@ -612,13 +612,14 @@ VMPrimitiveOverrides class >> hidden [
 
 { #category : 'switch' }
 VMPrimitiveOverrides class >> hidden: aBoolean [
-	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates and of the lookup of packages read their own copies of the switch, the global variables VMPrimitiveDateOverridesActive and VMPrimitivePackageOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: and VMPrimitivePackageOverrides class>>#hidden: when their packages VM-Plugins-Primitives-Overrides-Dates-Support and VM-Plugins-Primitives-Overrides-Packages-Support are loaded; String>>#substrings: reads the global variable VMPrimitiveStringOverridesMinimum, set through VMPrimitiveStringOverrides class>>#hidden: when the package VM-Plugins-Primitives-Overrides-Strings-Support is loaded; the override of RunArray>>#copyReplaceFrom:to:with: reads the global variable VMPrimitiveTextOverridesRuns, set through VMPrimitiveTextOverrides class>>#hidden: (package VM-Plugins-Primitives-Overrides-Text-Support)"
+	"true: every override runs Pharo's code, as on a VM without the plugins. The overrides of dates and of the lookup of packages read their own copies of the switch, the global variables VMPrimitiveDateOverridesActive and VMPrimitivePackageOverridesActive, set here through VMPrimitiveDateOverrides class>>#hidden: and VMPrimitivePackageOverrides class>>#hidden: when their packages VM-Plugins-Primitives-Overrides-Dates-Support and VM-Plugins-Primitives-Overrides-Packages-Support are loaded; String>>#substrings: reads the global variable VMPrimitiveStringOverridesMinimum, set through VMPrimitiveStringOverrides class>>#hidden: when the package VM-Plugins-Primitives-Overrides-Strings-Support is loaded; the override of RunArray>>#copyReplaceFrom:to:with: reads the global variable VMPrimitiveTextOverridesRuns, set through VMPrimitiveTextOverrides class>>#hidden: (package VM-Plugins-Primitives-Overrides-Text-Support); the overrides of the enumerations of Dictionary, Set and Bag read the global variable VMPrimitiveCollectionOverridesActive, set through VMPrimitiveCollectionOverrides class>>#hidden: (package VM-Plugins-Primitives-Overrides-Collections-Support)"
 
 	Hidden := aBoolean.
 	Smalltalk globals at: #VMPrimitiveDateOverrides ifPresent: [ :dates | dates hidden: aBoolean ].
 	Smalltalk globals at: #VMPrimitiveStringOverrides ifPresent: [ :strings | strings hidden: aBoolean ].
 	Smalltalk globals at: #VMPrimitivePackageOverrides ifPresent: [ :packages | packages hidden: aBoolean ].
 	Smalltalk globals at: #VMPrimitiveTextOverrides ifPresent: [ :text | text hidden: aBoolean ].
+	Smalltalk globals at: #VMPrimitiveCollectionOverrides ifPresent: [ :collections | collections hidden: aBoolean ].
 	self updateGcd.
 	self updateLookup
 ]

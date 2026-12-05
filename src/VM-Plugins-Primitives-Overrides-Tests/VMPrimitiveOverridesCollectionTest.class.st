@@ -1,0 +1,576 @@
+"
+I check the overrides of the enumerations of hashed collections that build a new one (`VMPrimitiveCollectionOverrides`, package `VM-Plugins-Primitives-Overrides-Collections`) against Pharo's code, which the same overrides run with the switch `VMPrimitiveCollectionOverridesActive` false (`pharo:`).
+
+`testDifferential` builds Dictionaries, IdentityDictionaries, Sets, IdentitySets, Bags and IdentityBags of 0 to 300 keys (SmallIntegers in order and scattered, ByteStrings, ByteSymbols, Floats, LargeIntegers, nil, and mixes of them; for the dictionaries, values nil, shared or distinct; for the bags, elements that occur 1 to 3 times), in several ways (grown from `new`, `new:` their size, `new:` four times their size, with as many other keys added then removed), and runs each enumeration both ways with blocks that select every element, none, about half, or nil, and log their arguments. The answers must be equal and of the same class, hold the same keys with the same values, the same elements, the same occurrences (the same objects), new associations where Pharo's code makes new ones (`select:` copies, `collect:`, `select:thenCollect:` and `reject:thenCollect:` make new ones; `associationsSelect:` keeps the receiver's), find every element they hold, and leave the receiver as it was; the blocks must be sent the same arguments in the same order. Only the order in which an answer enumerates its elements may differ.
+
+`testClustering` counts the comparisons of keys (`VMPrimitiveOverridesHashedKey`) in a case where Pharo's code goes quadratic at a small size: a receiver of capacity 2,213 (2 * 1,097 + 19, both in Pharo's table of primes) whose hashes lie below 2 * 2,213. `testCapacities` checks that the answers of the overrides are as large as Pharo's, `testSubclasses` that the other classes (PluggableDictionary and PluggableSet, which keep their blocks, WeakValueDictionary, KeyedTree, WeakSet) get Pharo's answers, slot for slot. `testErrors`, `testNonBoolean` and `testReceiverChanged` cover blocks that fail, answer what is not a Boolean, or add elements to the receiver. `testSwitch`, `testLoadDoits`, `testPackages` and `testWithoutItsSupport` check the switch, the doits of the baseline, the packages, and that the overrides run Pharo's code once `VM-Plugins-Primitives-Overrides-Collections-Support` is removed.
+"
+Class {
+	#name : 'VMPrimitiveOverridesCollectionTest',
+	#superclass : 'TestCase',
+	#category : 'VM-Plugins-Primitives-Overrides-Tests',
+	#package : 'VM-Plugins-Primitives-Overrides-Tests'
+}
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> assertAnswer: actual equals: expected receiver: receiver [
+	"The same class and size, equal; for dictionaries the same keys with the same values (the same objects), the associations new where Pharo's are new, the receiver's where Pharo's are the receiver's (unless receiver is nil: two receivers were changed); for sets the same elements (the same objects); for bags the same occurrences of the same objects; every element found in the answer"
+
+	self assert: actual class identicalTo: expected class.
+	self assert: actual size equals: expected size.
+	self assert: actual equals: expected.
+	(expected isKindOf: Dictionary) ifTrue: [
+		expected associationsDo: [ :assoc |
+			| mine |
+			mine := actual associationAt: assoc key.
+			self assert: mine value identicalTo: assoc value.
+			self assert: (actual includesKey: assoc key).
+			(receiver notNil and: [ receiver includesKey: assoc key ]) ifTrue: [
+				self
+					assert: mine == (receiver associationAt: assoc key)
+					equals: assoc == (receiver associationAt: assoc key) ] ].
+		actual keysDo: [ :key | self assert: (expected includesKey: key) ].
+		^ self assert: actual keys asSet size equals: actual size ].
+	(expected isKindOf: Set) ifTrue: [
+		expected do: [ :each |
+			self assert: (actual includes: each).
+			self assert: (actual like: each) identicalTo: each ].
+		^ actual do: [ :each | self assert: (expected includes: each) ] ].
+	(self contentsOf: expected) keysAndValuesDo: [ :each :count |
+		self assert: (actual occurrencesOf: each) equals: count.
+		self assert: ((self contentsOf: actual) associationAt: each) key identicalTo: each ].
+	(self contentsOf: actual) keysDo: [ :each | self assert: (expected includes: each) ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> assertRun: actual equals: expected for: operation receiver: receiver [
+	"The same answer (or error) and the same log. collect:thenSelect: of a dictionary selects in the answer of collect:, which may enumerate its elements in another order: there the log of the selection is compared as a Bag, and an error by its class only (the element that raises it may be another)"
+
+	| split error |
+	error := expected first isArray and: [ expected first notEmpty and: [ expected first first == #error ] ].
+	(operation key == #collect:thenSelect: and: [ receiver isNil or: [ receiver isDictionary ] ])
+		ifTrue: [
+			split := [ :log |
+			         | index |
+			         index := log findFirst: [ :each | each isAssociation and: [ each key == #select ] ].
+			         index = 0
+				         ifTrue: [ { log. #(  ) } ]
+				         ifFalse: [ { (log first: index - 1). (log allButFirst: index - 1) } ] ].
+			self assert: (split value: actual second) first equals: (split value: expected second) first.
+			error
+				ifTrue: [
+					self assert: actual first first identicalTo: #error.
+					^ self assert: actual first second identicalTo: expected first second ]
+				ifFalse: [ self assert: (split value: actual second) second asBag equals: (split value: expected second) second asBag ] ]
+		ifFalse: [ self assert: actual second equals: expected second ].
+	error
+		ifTrue: [ self assert: actual first equals: expected first ]
+		ifFalse: [ self assertAnswer: actual first equals: expected first receiver: receiver ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> bagsOf: keys class: aClass [
+	"Bags of aClass holding keys, some of them 2 or 3 times, built in two ways"
+
+	^ {
+		  (aClass new).
+		  (aClass withAll: keys) } collectWithIndex: [ :bag :way |
+		  way = 1 ifTrue: [ bag addAll: keys ].
+		  keys doWithIndex: [ :key :i | bag add: key withOccurrences: i \\ 3 ].
+		  bag ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> contentsOf: aBag [
+	"The dictionary of aBag (Bag>>#contents answers the bag itself in Pharo 12)"
+
+	^ aBag instVarNamed: 'contents'
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> dictionariesOf: keys class: aClass [
+	"Dictionaries of aClass holding keys, built in four ways, so that their capacities differ"
+
+	| values others |
+	values := keys collectWithIndex: [ :key :i |
+		          #( nil 7 #shared ) at: i \\ 3 + 1 ].
+	values := values collectWithIndex: [ :v :i |
+		          v == #shared
+			          ifTrue: [ 'shared' ]
+			          ifFalse: [ v ifNotNil: [ i -> v ] ] ].
+	others := keys collectWithIndex: [ :key :i | 'vmCollectionOther' , i printString ].
+	^ {
+		  (aClass new).
+		  (aClass new: keys size).
+		  (aClass new: keys size * 4).
+		  (aClass new) } collectWithIndex: [ :d :way |
+		  way = 4 ifTrue: [ others do: [ :key | d at: key put: key ] ].
+		  keys with: values do: [ :key :value | d at: key put: value ].
+		  way = 4 ifTrue: [ others do: [ :key | d removeKey: key ] ].
+		  d ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> dictionaryOperations [
+	"Each enumeration of a dictionary: a block of the receiver, a choice (a block of a value, the selection) and a log of the arguments of its blocks"
+
+	^ {
+		  (#collect: -> [ :d :choice :log | d collect: [ :v | log add: v. v ] ]).
+		  (#select: -> [ :d :choice :log | d select: [ :v | log add: v. choice value: v ] ]).
+		  (#reject: -> [ :d :choice :log | d reject: [ :v | log add: v. choice value: v ] ]).
+		  (#associationsSelect: -> [ :d :choice :log | d associationsSelect: [ :a | log add: a. choice value: a value ] ]).
+		  (#select:thenCollect: -> [ :d :choice :log |
+		   d
+			   select: [ :v | log add: v. choice value: v ]
+			   thenCollect: [ :v | log add: #collect -> v. v ] ]).
+		  (#reject:thenCollect: -> [ :d :choice :log |
+		   d
+			   reject: [ :v | log add: v. choice value: v ]
+			   thenCollect: [ :v | log add: #collect -> v. v ] ]).
+		  (#collect:thenSelect: -> [ :d :choice :log |
+		   d
+			   collect: [ :v | log add: v. v ]
+			   thenSelect: [ :v | log add: #select -> v. choice value: v ] ]) }
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> keySets: random [
+	"Lists of distinct keys, of the kinds a hashed collection meets"
+
+	^ #( 0 1 2 3 4 5 7 10 17 64 100 300 ) flatCollect: [ :n |
+		  {
+			  (1 to: n) asArray.
+			  ((1 to: n) collect: [ :i | random nextInteger: 1000000000 ]) asSet asArray.
+			  ((1 to: n) collect: [ :i | i printString ]).
+			  ((1 to: n) collect: [ :i | ('vmCollectionKey' , i printString) asSymbol ]).
+			  ((1 to: n) collect: [ :i | i / 7.0 ]).
+			  ((1 to: n) collect: [ :i | (2 raisedTo: 64) + i ]).
+			  (((1 to: n) collect: [ :i |
+				    {
+					    i.
+					    i printString.
+					    ('vmCollectionKey' , i printString) asSymbol.
+					    (i + 0.5) } at: i \\ 4 + 1 ]) , (n > 3
+				    ifTrue: [ { nil } ]
+				    ifFalse: [ #(  ) ])) } ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> ours: aBlock [
+	"The value of aBlock run by the overrides' own way (the switch true)"
+
+	^ VMPrimitiveCollectionOverrides active: true during: aBlock
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> pharo: aBlock [
+	"The value of aBlock run by Pharo's code (the switch false)"
+
+	^ VMPrimitiveCollectionOverrides active: false during: aBlock
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> receiversOf: keys [
+	"Every receiver the overrides take, of keys: classes -> collections"
+
+	^ {
+		  ({ Dictionary. IdentityDictionary } -> [ :class | self dictionariesOf: keys class: class ]).
+		  ({ Set. IdentitySet } -> [ :class | self setsOf: keys class: class ]).
+		  ({ Bag. IdentityBag } -> [ :class | self bagsOf: keys class: class ]) } flatCollect: [ :each |
+		  each key flatCollect: [ :class | each value value: class ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> run: operation on: receiver choice: choice [
+	"The answer of operation on receiver and the log of its blocks, or the error it raised"
+
+	| log answer |
+	log := OrderedCollection new.
+	answer := [ operation value value: receiver value: choice value: log ]
+		          on: Error
+		          do: [ :error | { #error. error class. error messageText } ].
+	^ { answer. log asArray }
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> simpleReceivers: n [
+	"A receiver of each class the overrides take, grown from new: the integers 1 to n, as keys and values of the dictionaries"
+
+	^ {
+		  Dictionary.
+		  IdentityDictionary.
+		  Set.
+		  IdentitySet.
+		  Bag.
+		  IdentityBag } collect: [ :class |
+		  | receiver |
+		  receiver := class new.
+		  (class includesBehavior: Dictionary)
+			  ifTrue: [ 1 to: n do: [ :i | receiver at: i put: i ] ]
+			  ifFalse: [ 1 to: n do: [ :i | receiver add: i ] ].
+		  receiver ]
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> setOperations [
+	"Each enumeration of a set or a bag: a block of the receiver, a choice (a block of an element, the selection) and a log of the arguments of its blocks"
+
+	^ {
+		  (#select: -> [ :s :choice :log | s select: [ :x | log add: x. choice value: x ] ]).
+		  (#reject: -> [ :s :choice :log | s reject: [ :x | log add: x. choice value: x ] ]).
+		  (#collect:thenSelect: -> [ :s :choice :log |
+		   s
+			   collect: [ :x | log add: x. x ]
+			   thenSelect: [ :x | log add: #select -> x. choice value: x ] ]) }
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> setsOf: keys class: aClass [
+	"Sets of aClass holding keys, built in three ways, so that their capacities differ"
+
+	| others |
+	others := keys collectWithIndex: [ :key :i | 'vmCollectionOther' , i printString ].
+	^ {
+		  (aClass new).
+		  (aClass new: keys size * 4).
+		  (aClass new) } collectWithIndex: [ :s :way |
+		  way = 3 ifTrue: [ s addAll: others ].
+		  s addAll: keys.
+		  way = 3 ifTrue: [ s removeAll: others ].
+		  s ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> snapshotOf: aCollection [
+	"The associations of a dictionary themselves, the elements of a set, the associations of the contents of a bag, in the order of their slots, with the capacity"
+
+	(aCollection isKindOf: Dictionary) ifTrue: [ ^ { aCollection associations. aCollection capacity } ].
+	(aCollection isKindOf: Set) ifTrue: [ ^ { aCollection asArray. aCollection capacity } ].
+	^ {
+		  (self contentsOf: aCollection) associations.
+		  (self contentsOf: aCollection) capacity }
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testCapacities [
+	"The answers of the overrides are as large as Pharo's (VMPrimitiveCollectionOverrides class>>#presize:toHold: follows HashedCollection>>#fullCheck and #grow), for every size up to 300 and around the capacities of Pharo's table up to 70,241; with the switch nil (VM-Plugins-Primitives-Overrides-Collections-Support removed) they are Pharo's, slot for slot"
+
+	| sizes |
+	sizes := (0 to: 300) asOrderedCollection.
+	#( 1097 2213 5051 11587 26627 70241 ) do: [ :capacity |
+		| limit |
+		limit := capacity - (capacity // 4).
+		sizes addAll: { (limit - 1). limit. (limit + 1) } ].
+	sizes do: [ :n |
+		(self simpleReceivers: n) do: [ :receiver |
+			| blocks |
+			blocks := OrderedCollection new.
+			blocks
+				add: [ receiver select: [ :v | true ] ];
+				add: [ receiver reject: [ :v | v > 1 ] ].
+			receiver isDictionary ifTrue: [
+				blocks
+					add: [ receiver collect: [ :v | v ] ];
+					add: [ receiver associationsSelect: [ :a | true ] ];
+					add: [ receiver select: [ :v | true ] thenCollect: [ :v | v ] ];
+					add: [ receiver reject: [ :v | false ] thenCollect: [ :v | v ] ] ].
+			blocks do: [ :block |
+				| expected |
+				expected := self pharo: block.
+				self assert: (self snapshotOf: (self ours: block)) second equals: (self snapshotOf: expected) second.
+				n < 100 ifTrue: [
+					self assert: (self snapshotOf: (VMPrimitiveCollectionOverrides active: nil during: block)) equals: (self snapshotOf: expected) ] ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testClustering [
+	"1,300 keys whose hashes are 7,919 i mod 2 * 2,213, in a Dictionary, a Set or a Bag of 2,213 slots (the Dictionary grown to it, the others made by new: 1,300): Pharo's code adds them in the order of the receiver's slots to a table of 1,097 slots (2,213 = 2 * 1,097 + 19), whose first slots then receive the keys of two sweeps of the receiver, and every later key walks the cluster they make: 11,557 comparisons of keys for Dictionary>>#collect:, where the receiver's construction made 663. The overrides compare keys at most as often as that construction did, plus what the first 64 elements cost in tables of up to 97 slots (at most 64 * 64 / 2 comparisons; 116 for a Dictionary or a Set here, 344 for a Bag), a tenth of Pharo's count at most, and none in an IdentityDictionary, an IdentitySet or an IdentityBag (which compare their keys by identity, without =)"
+
+	| counter keys |
+	counter := { 0 }.
+	keys := (1 to: 1300) collect: [ :i | VMPrimitiveOverridesHashedKey hash: i * 7919 \\ (2 * 2213) counter: counter ].
+	{ Dictionary. IdentityDictionary. Set. IdentitySet. Bag. IdentityBag } do: [ :class |
+		| receiver built operations |
+		counter at: 1 put: 0.
+		receiver := class new.
+		(class includesBehavior: Dictionary)
+			ifTrue: [
+				keys do: [ :key | receiver at: key put: key hash ].
+				self assert: receiver capacity equals: 2213.
+				operations := {
+					              [ :d | d collect: [ :v | v ] ].
+					              [ :d | d select: [ :v | true ] ].
+					              [ :d | d reject: [ :v | false ] ].
+					              [ :d | d associationsSelect: [ :a | true ] ].
+					              [ :d | d select: [ :v | true ] thenCollect: [ :v | v ] ].
+					              [ :d | d reject: [ :v | false ] thenCollect: [ :v | v ] ] } ]
+			ifFalse: [
+				receiver := class new: keys size.
+				keys do: [ :key | receiver add: key ].
+				self assert: (self snapshotOf: receiver) second equals: 2213.
+				operations := {
+					              [ :s | s select: [ :x | true ] ].
+					              [ :s | s reject: [ :x | false ] ] } ].
+		built := counter first.
+		operations do: [ :operation |
+			| expected actual pharo ours |
+			counter at: 1 put: 0.
+			expected := self pharo: [ operation value: receiver ].
+			pharo := counter first.
+			counter at: 1 put: 0.
+			actual := self ours: [ operation value: receiver ].
+			ours := counter first.
+			self assert: actual equals: expected.
+			self assert: ours <= (built + 2048).
+			(#( #Dictionary #Set #Bag ) includes: class name) ifTrue: [
+				self assert: pharo > (10 * built).
+				self assert: pharo > (10 * ours) ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testDifferential [
+	"Every enumeration on every receiver, both ways: the same answers (or errors), the same arguments to the blocks in the same order, the receiver left as it was"
+
+	| random choices |
+	random := Random seed: 7.
+	choices := {
+		           [ :v | true ].
+		           [ :v | false ].
+		           [ :v | v hash even ].
+		           [ :v | v isNil ] }.
+	(self keySets: random) do: [ :keys |
+		(self receiversOf: keys) do: [ :receiver |
+			| before |
+			before := self snapshotOf: receiver.
+			(receiver isDictionary
+				 ifTrue: [ self dictionaryOperations ]
+				 ifFalse: [ self setOperations ]) do: [ :operation |
+				choices do: [ :choice |
+					| expected actual |
+					expected := self pharo: [ self run: operation on: receiver choice: choice ].
+					actual := self ours: [ self run: operation on: receiver choice: choice ].
+					self assertRun: actual equals: expected for: operation receiver: receiver.
+					self assert: (self snapshotOf: receiver) equals: before ] ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testErrors [
+	"A block that fails: the same error, after the same calls, both ways"
+
+	(self simpleReceivers: 50) do: [ :receiver |
+		(receiver isDictionary
+			 ifTrue: [ self dictionaryOperations ]
+			 ifFalse: [ self setOperations ]) do: [ :operation |
+			| failing expected actual |
+			failing := [ :v |
+			           (v isInteger and: [ v > 20 ]) ifTrue: [ ZeroDivide new signal: 'at ' , v printString ].
+			           true ].
+			expected := self pharo: [ self run: operation on: receiver choice: failing ].
+			actual := self ours: [ self run: operation on: receiver choice: failing ].
+			operation key == #collect: ifFalse: [ self assert: expected first first identicalTo: #error ].
+			self assertRun: actual equals: expected for: operation receiver: receiver ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testLoadDoits [
+	"The doits of the baseline: collectionsOverridesPreLoad declares the switch before the overrides are compiled, when it does not exist (a first load; here it exists, and is left as it is: the global variable is not removed, since the compiled overrides hold its binding); collectionsSupportPreLoad sets it to nil while -Collections-Support is loaded over a version of it (the overrides then run Pharo's code), and collectionsSupportPostLoad sets it back"
+
+	| baseline saved |
+	baseline := BaselineOfVMPluginsPrimitives new.
+	saved := VMPrimitiveCollectionOverrides active.
+	[
+	baseline collectionsOverridesPreLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: saved.
+	baseline collectionsSupportPreLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: nil.
+	self assert: ((Dictionary new at: 1 put: 2; yourself) collect: [ :v | v + 1 ]) equals: (Dictionary new at: 1 put: 3; yourself).
+	baseline collectionsOverridesPreLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: nil.
+	baseline collectionsSupportPostLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: VMPrimitiveOverrides hidden not ] ensure: [
+		Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: saved ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testNonBoolean [
+	"A selection block that answers what is not a Boolean: the same error both ways (reject: compares the answer with false, and collect: has no selection)"
+
+	(self simpleReceivers: 20) do: [ :receiver |
+		(receiver isDictionary
+			 ifTrue: [ self dictionaryOperations ]
+			 ifFalse: [ self setOperations ]) do: [ :operation |
+			| expected actual |
+			expected := self pharo: [ self run: operation on: receiver choice: [ :v | nil ] ].
+			actual := self ours: [ self run: operation on: receiver choice: [ :v | nil ] ].
+			(#( #collect: #reject: ) includes: operation key) ifFalse: [
+				self assert: actual first first identicalTo: #error ].
+			self assertRun: actual equals: expected for: operation receiver: receiver ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testOverridesArePresent [
+
+	self overrides do: [ :each | self assert: each package name equals: 'VM-Plugins-Primitives-Overrides-Collections' ].
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: VMPrimitiveOverrides hidden not
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testPackages [
+	"The overrides and the methods they send are in VM-Plugins-Primitives-Overrides-Collections and -Collections-Support, which no older version of the baseline names, and send no selector of VM-Plugins-Primitives-Overrides or -Overrides-Support, which an older version replaces: loading one leaves them working. Set>>#select: and Bag>>#select: are not Pharo's: without them Collection>>#select: runs"
+
+	| overrides helpers older sent |
+	overrides := self overrides.
+	helpers := (#( #presizedCollect: #presizedSelect: #presizedAssociationsSelect: #presizedSelect:thenCollect:from:to:into: #presizedReject:thenCollect:from:to:into: ) collect: [ :each | Dictionary >> each ])
+	           , { (Set >> #presizedSelect:). (Bag >> #presizedSelect:). (Bag >> #presizeContentsToHold:) }.
+	helpers do: [ :each | self assert: each package name equals: 'VM-Plugins-Primitives-Overrides-Collections-Support' ].
+	self assert: VMPrimitiveCollectionOverrides package name equals: 'VM-Plugins-Primitives-Overrides-Collections-Support'.
+	self assert: (Set superclass lookupSelector: #select:) identicalTo: Collection >> #select:.
+	self assert: (Bag superclass lookupSelector: #select:) identicalTo: Collection >> #select:.
+	older := Set new.
+	#( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Support' ) do: [ :name |
+		(PackageOrganizer default packageNamed: name) methods do: [ :each | older add: each selector ] ].
+	overrides do: [ :each | self deny: (older includes: each selector) ].
+	sent := Set new.
+	(overrides , helpers) do: [ :each | sent addAll: each messages ].
+	VMPrimitiveCollectionOverrides class methods do: [ :each | sent addAll: each messages ].
+	self assert: (sent select: [ :each | older includes: each ]) asSet equals: #( #hidden #hidden: ) asSet.
+	self assert: (VMPrimitiveCollectionOverrides class methods select: [ :each | each hasLiteral: (Smalltalk globals associationAt: #VMPrimitiveOverrides) ]) size equals: 1
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testReceiverChanged [
+	"Blocks that add elements to the receiver while it is enumerated: the same answers, logs and receivers both ways, and answers that find every element they hold (the buffers and the presized answers grow past the receiver's first size)"
+
+	#( 1 5 40 ) do: [ :n |
+		{
+			(Dictionary -> [ :d | d at: d size + 1000 put: d size ]).
+			(IdentityDictionary -> [ :d | d at: d size + 1000 put: d size ]).
+			(Set -> [ :s | s add: s size + 1000 ]).
+			(IdentitySet -> [ :s | s add: s size + 1000 ]).
+			(Bag -> [ :b | b add: b size + 1000 ]) } do: [ :change |
+			| dictionary make operations |
+			dictionary := change key includesBehavior: Dictionary.
+			make := [
+			        dictionary
+				        ifTrue: [
+					        | d |
+					        d := change key new: n.
+					        1 to: n do: [ :i | d at: i put: i ].
+					        d ]
+				        ifFalse: [ change key withAll: (1 to: n) ] ].
+			operations := dictionary
+				              ifTrue: [ self dictionaryOperations ]
+				              ifFalse: [ self setOperations ].
+			operations do: [ :operation |
+				| run expected actual |
+				run := [
+				       | c |
+				       c := make value.
+				       {
+					       (self run: operation on: c choice: [ :v |
+						        c size < (n * 3) ifTrue: [ change value value: c ].
+						        true ]).
+					       c } ].
+				expected := self pharo: run.
+				actual := self ours: run.
+				self assertRun: actual first equals: expected first for: operation receiver: nil.
+				self assert: actual second equals: expected second ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testSubclasses [
+	"Receivers of other classes run Pharo's code: their answers are Pharo's, slot for slot, and those of a PluggableDictionary and a PluggableSet keep their blocks"
+
+	| pluggable pluggableSet weak tree weakSet |
+	pluggable := PluggableDictionary new.
+	pluggable hashBlock: [ :key | key size ]; equalBlock: [ :a :b | a size = b size ].
+	#( 'a' 'bb' 'ccc' 'dddd' ) do: [ :key | pluggable at: key put: key ].
+	pluggableSet := PluggableSet new.
+	pluggableSet hashBlock: [ :key | key size ]; equalBlock: [ :a :b | a size = b size ].
+	pluggableSet addAll: #( 'a' 'bb' 'ccc' 'dddd' ).
+	weak := WeakValueDictionary new.
+	tree := KeyedTree new.
+	weakSet := WeakSet new.
+	1 to: 100 do: [ :i | weak at: i put: #( 1 2 3 ). tree at: i put: i ].
+	weakSet addAll: #( #a #b #c #d #e ).
+	{ pluggable. weak. tree. pluggableSet. weakSet } do: [ :receiver |
+		| blocks |
+		blocks := OrderedCollection new.
+		blocks
+			add: [ receiver select: [ :v | true ] ];
+			add: [ receiver reject: [ :v | false ] ].
+		receiver isDictionary ifTrue: [
+			blocks
+				add: [ receiver collect: [ :v | v ] ];
+				add: [ receiver associationsSelect: [ :a | true ] ];
+				add: [ receiver select: [ :v | true ] thenCollect: [ :v | v ] ];
+				add: [ receiver reject: [ :v | false ] thenCollect: [ :v | v ] ] ].
+		blocks do: [ :block |
+			| expected actual |
+			expected := self pharo: block.
+			actual := self ours: block.
+			self assert: actual class identicalTo: expected class.
+			self assert: (self snapshotOf: actual) equals: (self snapshotOf: expected) ] ].
+	self assert: ((self ours: [ pluggable collect: [ :v | v ] ]) at: 'zz') equals: 'bb'.
+	self assert: ((self ours: [ pluggableSet select: [ :v | true ] ]) includes: 'zz')
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testSwitch [
+	"VMPrimitiveOverrides hidden: sets the switch through VMPrimitiveCollectionOverrides class>>#hidden:"
+
+	| saved |
+	saved := VMPrimitiveOverrides hidden.
+	[
+	VMPrimitiveOverrides hidden: true.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: false.
+	VMPrimitiveOverrides hidden: false.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: true ] ensure: [ VMPrimitiveOverrides hidden: saved ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testWithoutItsSupport [
+	"When VM-Plugins-Primitives-Overrides-Collections-Support is removed, Monticello sends VMPrimitiveCollectionOverrides class>>#unload, which sets the switch to nil: the overrides then run Pharo's code and send none of the methods of that package. Here unload is sent, then the methods are taken out of their classes: the enumerations work and answer Pharo's answers, slot for slot; initialize sets the switch again"
+
+	| support methods dictionary set bag blocks expected actual |
+	support := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Collections-Support'.
+	dictionary := Dictionary new.
+	1 to: 200 do: [ :i | dictionary at: i printString put: i ].
+	set := (1 to: 200) asSet.
+	bag := (1 to: 200) asBag.
+	blocks := {
+		          [ dictionary collect: [ :v | v + 1 ] ].
+		          [ dictionary select: [ :v | v odd ] ].
+		          [ dictionary reject: [ :v | v odd ] ].
+		          [ dictionary associationsSelect: [ :a | a value odd ] ].
+		          [ dictionary select: [ :v | v odd ] thenCollect: [ :v | v + 1 ] ].
+		          [ dictionary reject: [ :v | v odd ] thenCollect: [ :v | v + 1 ] ].
+		          [ set select: [ :x | x odd ] ].
+		          [ set reject: [ :x | x odd ] ].
+		          [ bag select: [ :x | x odd ] ].
+		          [ bag reject: [ :x | x odd ] ] }.
+	expected := self pharo: [ blocks collect: [ :each | self snapshotOf: each value ] ].
+	methods := support methods asArray reject: [ :each | each methodClass == VMPrimitiveCollectionOverrides class ].
+	self assert: methods size >= 8.
+	[
+	VMPrimitiveCollectionOverrides unload.
+	self assert: VMPrimitiveCollectionOverrides active equals: nil.
+	methods do: [ :each | each methodClass methodDict removeKey: each selector ].
+	self deny: (Dictionary includesSelector: #presizedCollect:).
+	self deny: (Set includesSelector: #presizedSelect:).
+	actual := blocks collect: [ :each | self snapshotOf: each value ] ] ensure: [
+		methods do: [ :each | each methodClass methodDict at: each selector put: each ].
+		VMPrimitiveCollectionOverrides initialize ].
+	self assert: (actual collect: [ :each | each first collect: [ :a | a isAssociation ifTrue: [ a key -> a value ] ifFalse: [ a ] ] ]) equals: (expected collect: [ :each | each first collect: [ :a | a isAssociation ifTrue: [ a key -> a value ] ifFalse: [ a ] ] ]).
+	self assert: (actual collect: #second) equals: (expected collect: #second).
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: VMPrimitiveOverrides hidden not.
+	self assert: (Dictionary includesSelector: #presizedCollect:)
+]
+
+{ #category : 'data' }
+VMPrimitiveOverridesCollectionTest >> overrides [
+	"The methods of VM-Plugins-Primitives-Overrides-Collections: Pharo's methods of Dictionary it replaces, and the methods it adds to Set and Bag"
+
+	^ (#( #collect: #select: #associationsSelect: #select:thenCollect: #reject:thenCollect: ) collect: [ :each | Dictionary >> each ])
+	  , { (Set >> #select:). (Bag >> #select:) }
+]

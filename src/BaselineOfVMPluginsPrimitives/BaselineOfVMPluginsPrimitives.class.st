@@ -13,6 +13,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Overrides-Strings-Support` and `VM-Plugins-Primitives-Overrides-Strings` (group `Overrides` too): `VMPrimitiveStringOverrides` and the methods it sends, then the override of `String>>#substrings:` (also behind `substrings`), packages of their own for the same reason;
 - `VM-Plugins-Primitives-Overrides-Packages-Support` and `VM-Plugins-Primitives-Overrides-Packages` (group `Overrides` too): `VMPrimitivePackageOverrides` and the methods that the overrides of the lookup of packages send, then `PackageOrganizer>>#packageMatchingExtensionName:`, `#basicRegisterPackage:` and `#basicUnregisterPackage:`; `-Packages-Pharo12` (Pharo 12 and 13) and `-Packages-Pharo14` (14 and later): `Package>>#name:`. Packages of their own too, for the same reason;
 - `VM-Plugins-Primitives-Overrides-Text-Support` and `VM-Plugins-Primitives-Overrides-Text` (group `Overrides` too): `VMPrimitiveTextOverrides` (the switch) and the methods that the override of `RunArray>>#copyReplaceFrom:to:with:` sends, then that override (behind the appends, replacements, concatenations and attributes of Texts), without a primitive; packages of their own for the same reason;
+- `VM-Plugins-Primitives-Overrides-Collections-Support` and `VM-Plugins-Primitives-Overrides-Collections` (group `Overrides` too): `VMPrimitiveCollectionOverrides` (the switch) and the methods that the overrides of the enumerations of hashed collections send, then those overrides: `Dictionary>>#collect:`, `#select:` (behind `reject:`), `#associationsSelect:`, `#select:thenCollect:` and `#reject:thenCollect:`, and `Set>>#select:` and `Bag>>#select:` (also behind `reject:`, which they inherit from `Collection`), whose answers are made once, of their final size, where Pharo's code adds to a table that grows and takes a time quadratic in the size for some capacities (31 s for `collect:` over 1,000,000 SmallIntegers); without a primitive; packages of their own for the same reason, loaded with doits (`collectionsSupportPreLoad`, `collectionsSupportPostLoad`, `collectionsOverridesPreLoad`) as those of Texts;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -78,15 +79,26 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 				spec
 					requires: #( 'VM-Plugins-Primitives-Overrides-Text-Support' );
 					preLoadDoIt: #textOverridesPreLoad ];
+			package: 'VM-Plugins-Primitives-Overrides-Collections-Support'
+			with: [
+				spec
+					requires: #( 'VM-Plugins-Primitives-Overrides-Support' );
+					preLoadDoIt: #collectionsSupportPreLoad;
+					postLoadDoIt: #collectionsSupportPostLoad ];
+			package: 'VM-Plugins-Primitives-Overrides-Collections'
+			with: [
+				spec
+					requires: #( 'VM-Plugins-Primitives-Overrides-Collections-Support' );
+					preLoadDoIt: #collectionsOverridesPreLoad ];
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
-			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' ) ].
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' 'VM-Plugins-Primitives-Overrides-Collections' ) ].
 		spec
 			group: 'Core' with: #( 'VM-Plugins-Primitives' );
 			group: 'Tests' with: #( 'VM-Plugins-Primitives-Tests' );
 			group: 'Cairo' with: #( 'VM-Plugins-Primitives-Cairo' );
 			group: 'CairoTests' with: #( 'VM-Plugins-Primitives-Cairo-Tests' );
 			group: 'CairoBenchmarks' with: #( 'VM-Plugins-Primitives-Cairo-Benchmarks' );
-			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' );
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' 'VM-Plugins-Primitives-Overrides-Collections' );
 			group: 'OverridesTests' with: #( 'VM-Plugins-Primitives-Overrides-Tests' );
 			group: 'default' with: #( 'Core' 'Tests' ).
 		spec postLoadDoIt: #overridesPostLoad ].
@@ -147,6 +159,31 @@ BaselineOfVMPluginsPrimitives >> cairoPluginPostLoad [
 
 	(Smalltalk globals at: #CairoPlugin ifAbsent: [ nil ]) ifNotNil: [ :c |
 		c refreshAfterLoad ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> collectionsOverridesPreLoad [
+	"Before VM-Plugins-Primitives-Overrides-Collections is loaded: its overrides of Dictionary>>#collect: and the others read the global variable VMPrimitiveCollectionOverridesActive, which must exist when they are compiled (VMPrimitiveCollectionOverrides class>>#initialize sets it when its package is first loaded): an undeclared one would raise UndeclaredVariableRead in the enumerations of every Dictionary of other processes until the load ends"
+
+	(Smalltalk globals includesKey: #VMPrimitiveCollectionOverridesActive) ifFalse: [
+		Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: ((Smalltalk globals at: #VMPrimitiveCollectionOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
+				 (Smalltalk globals at: #VMPrimitiveOverrides) hidden not ]) ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> collectionsSupportPostLoad [
+	"After VM-Plugins-Primitives-Overrides-Collections-Support is loaded: the switch of the overrides of the enumerations of Dictionary, Set and Bag back to what VMPrimitiveOverrides hidden gives (collectionsSupportPreLoad set it to nil; VMPrimitiveCollectionOverrides class>>#initialize runs only when its package is first loaded or its source changes)"
+
+	(Smalltalk globals at: #VMPrimitiveCollectionOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
+		class hidden: (Smalltalk globals at: #VMPrimitiveOverrides) hidden ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> collectionsSupportPreLoad [
+	"Before VM-Plugins-Primitives-Overrides-Collections-Support is loaded over a version of it: Monticello installs its methods one by one, and a new presizedCollect: may send a method of the package that is not installed yet. The switch of the overrides, when it exists, is set to nil, so that they run Pharo's code until collectionsSupportPostLoad"
+
+	(Smalltalk globals includesKey: #VMPrimitiveCollectionOverridesActive) ifTrue: [
+		Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: nil ]
 ]
 
 { #category : 'doits' }
