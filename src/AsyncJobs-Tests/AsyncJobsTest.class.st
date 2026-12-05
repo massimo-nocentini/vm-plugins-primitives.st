@@ -187,6 +187,39 @@ AsyncJobsTest >> testDispatcherRestartedByWait [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testDispatcherTerminatedWhileWaitersBlock [
+	"A process already blocked in wait when the dispatcher is terminated still gets its result: the terminated dispatcher starts its successor, without another wait or submit"
+
+	| job result waiter old |
+	self requirePlugin.
+	job := self spin: 200000.
+	waiter := [ result := job wait ] forkAt: Processor activePriority.
+	self waitUntil: [ (job instVarNamed: #waiters) notNil ].
+	old := AsyncJobs dispatcherProcess.
+	old terminate.
+	self waitUntil: [ result notNil ].
+	self assert: result equals: { #collected. job finishedValue }.
+	self deny: AsyncJobs dispatcherProcess identicalTo: old.
+	self deny: AsyncJobs dispatcherProcess isTerminated
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testSuspendedDispatcherReplaced [
+	"A dispatcher that is suspended (halted in a debugger) is replaced by the next wait; once resumed, it hands the signals on and the jobs are still delivered"
+
+	| job old |
+	self requirePlugin.
+	job := self spin: 100000.
+	old := AsyncJobs dispatcherProcess.
+	old suspend.
+	[
+	self assert: (job waitTimeout: 5000).
+	self deny: AsyncJobs dispatcherProcess identicalTo: old.
+	self assert: AsyncJobs dispatcherProcess priority equals: Processor lowIOPriority ] ensure: [ old resume ].
+	1 to: 20 do: [ :i | self assert: ((self spin: 1000) waitTimeout: 5000) ]
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testErrorsSession [
 
 	self assert: AsyncJobStale new isFromEarlierSession.

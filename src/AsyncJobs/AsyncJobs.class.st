@@ -5,9 +5,9 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 - `threads`, `threads:` (0..64, nil for the VM's default; 0 is slice mode: my stepper runs the steps at `Processor userBackgroundPriority`, 20 ms at a time), `info` (a Dictionary: the VM's counters and mine);
 - `newJobFor: anOwner`: a new `AsyncJob`, registered under a fresh key before the owner's submit primitive runs (`AsyncJob>>#submitWith:`); its owner answers `collectAsyncJob:` (the result, collected once from the plugin's C state) and `errorTextFor:` (the text of a failure code);
 - `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks;
-- `ensureDispatcher`: every submit and every wait sends it, so that a dispatcher that was terminated (by the debugger, by a user) comes back.
+- `ensureDispatcher`: every submit and every wait sends it, so that a dispatcher that was suspended (halted in a debugger, sent `suspend`) is replaced; a dispatcher that is terminated (by the debugger, by a user) starts its successor itself, so that the waits already blocked end too.
 
-The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
+The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
 
 `Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key, `Held` the jobs that have `whenDone:` blocks (held until their blocks run). `Lock`, a Mutex, guards them and the configuration.
 
@@ -61,15 +61,18 @@ AsyncJobs class >> critical: aBlock [
 
 { #category : 'private' }
 AsyncJobs class >> dispatchOn: aSemaphore [
-	"The loop of the dispatcher: drain the completion ring, then wait until the VM signals that it is no longer empty"
+	"The loop of the dispatcher: drain the completion ring, then wait until the VM signals that it is no longer empty. A dispatcher that was replaced (ensureDispatcher found it suspended) passes the signal on to its successor and ends"
 
-	| buffer |
+	| buffer me |
 	buffer := Array new: 3 * 1024.
+	me := Processor activeProcess.
 	[
 	[ self drainInto: buffer ]
 		on: AsyncJobError
 		do: [ :error | error return: nil ].
-	aSemaphore wait ] repeat
+	aSemaphore wait.
+	Dispatcher == me ] whileTrue.
+	aSemaphore signal
 ]
 
 { #category : 'testing' }
@@ -90,6 +93,21 @@ AsyncJobs class >> dispatcherProcess [
 ]
 
 { #category : 'private' }
+AsyncJobs class >> dispatcherEnded: aProcess [
+	"The dispatcher aProcess ended (terminated by a user or the debugger): when it is still the dispatcher, start its successor at once, which drains the ring, so that the processes already waiting for a job wake (stopProcesses forgets the dispatcher before it terminates it, and a replaced one is no longer the dispatcher). Runs in the unwinding of aProcess: no lock"
+
+	Dispatcher == aProcess ifFalse: [ ^ self ].
+	[
+	"aProcess may not be terminated yet (it unwinds): forget it, so that ensureDispatcher starts another"
+	self critical: [ Dispatcher == aProcess ifTrue: [ Dispatcher := nil ] ].
+	[ self ensureDispatcher ]
+		on: AsyncJobError
+		do: [ :error | error return: nil ] ]
+		forkAt: Processor lowIOPriority
+		named: 'AsyncJobs dispatcher restart'
+]
+
+{ #category : 'private' }
 AsyncJobs class >> drainInto: anArray [
 	"Deliver every record of the completion ring"
 
@@ -98,10 +116,14 @@ AsyncJobs class >> drainInto: anArray [
 	n := AsyncJobsPrimitives primNextFinishedInto: anArray.
 	n > 0 ] whileTrue: [
 		1 to: n do: [ :index |
+			"an error in the delivery of one record (a bug) must not cost the records after it, nor stop the dispatcher in a debugger"
+			[
 			self
 				finished: (anArray at: 3 * index - 2)
 				state: (anArray at: 3 * index - 1)
-				value: (anArray at: 3 * index) ] ]
+				value: (anArray at: 3 * index) ]
+				on: Error
+				do: [ :error | error return: nil ] ] ]
 ]
 
 { #category : 'private' }
@@ -121,11 +143,11 @@ AsyncJobs class >> ensureConfiguredLocked [
 
 { #category : 'dispatcher' }
 AsyncJobs class >> ensureDispatcher [
-	"Configure the pool for this session if needed, and start the dispatcher (and, in slice mode, the stepper) unless it runs. Every submit and every wait sends it. Signal AsyncJobsUnavailable without the plugin"
+	"Configure the pool for this session if needed, and start the dispatcher (and, in slice mode, the stepper) unless it runs: a dispatcher that is terminated or suspended (halted in a debugger, sent suspend) is replaced. Every submit and every wait sends it; a dispatcher that is terminated starts its successor itself (dispatcherEnded:), so that the waits already blocked end too. Signal AsyncJobsUnavailable without the plugin"
 
 	self critical: [
 		self ensureConfiguredLocked.
-		(Dispatcher isNil or: [ Dispatcher isTerminated ]) ifTrue: [ Dispatcher := self newDispatcher ].
+		(Dispatcher isNil or: [ Dispatcher isTerminated or: [ Dispatcher isSuspended ] ]) ifTrue: [ Dispatcher := self newDispatcher ].
 		Mode = 2
 			ifTrue: [ (Stepper isNil or: [ Stepper isTerminated ]) ifTrue: [ Stepper := self newStepper ] ]
 			ifFalse: [ self stopStepper ] ]
@@ -232,7 +254,7 @@ AsyncJobs class >> newDispatcher [
 
 	| semaphore process |
 	semaphore := PoolSemaphore.
-	process := [ self dispatchOn: semaphore ] newProcess.
+	process := [ [ self dispatchOn: semaphore ] ensure: [ self dispatcherEnded: process ] ] newProcess.
 	process
 		priority: Processor lowIOPriority;
 		name: 'AsyncJobs dispatcher'.
@@ -369,9 +391,11 @@ AsyncJobs class >> stepperProcess [
 
 { #category : 'private' }
 AsyncJobs class >> stopProcesses [
+	"Stop the dispatcher (forgotten first, so that it starts no successor) and the stepper"
 
-	Dispatcher ifNotNil: [ :process | process == Processor activeProcess ifFalse: [ process terminate ] ].
-	Dispatcher := nil.
+	Dispatcher ifNotNil: [ :process |
+		Dispatcher := nil.
+		process == Processor activeProcess ifFalse: [ process terminate ] ].
 	self stopStepper
 ]
 
