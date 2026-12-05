@@ -104,6 +104,7 @@ AsyncJobsTest >> waitUntilRunning: aJob [
 
 { #category : 'tests' }
 AsyncJobsTest >> testCancelQueued [
+	"With one thread the second job waits queued behind the first, and a cancel ends it before it ran. On WebAssembly vm_resume runs every runnable job in turn (no job waits behind another): both run, and the cancel ends the second there"
 
 	| first second |
 	self requirePlugin.
@@ -111,7 +112,9 @@ AsyncJobsTest >> testCancelQueued [
 	first := self spin: 10000000.
 	second := self spin: 10000000.
 	self waitUntilRunning: first.
-	self assert: second state equals: #queued.
+	(AsyncJobs info at: #mode) == #wasm
+		ifTrue: [ self waitUntilRunning: second ]
+		ifFalse: [ self assert: second state equals: #queued ].
 	self assert: second cancel.
 	self should: [ second wait ] raise: AsyncJobCancelled.
 	self assert: second state equals: #cancelled.
@@ -372,7 +375,10 @@ AsyncJobsTest >> testProbeKinds [
 	self requirePlugin.
 	self assert: (self probe: #noop arg: 0) wait equals: 0.
 	self assert: (self probe: #spin arg: 2000) wait >= 2000.
-	self assert: (self probe: #sleep arg: 3000) wait >= 3000.
+	"no sleep on WebAssembly, whose VM has no thread to block: the submit is refused"
+	(AsyncJobs info at: #mode) == #wasm
+		ifTrue: [ self should: [ self probe: #sleep arg: 3000 ] raise: AsyncJobError ]
+		ifFalse: [ self assert: (self probe: #sleep arg: 3000) wait >= 3000 ].
 	self should: [ AsyncJobs probe: #nothing arg: 0 ] raise: Error.
 	self should: [ AsyncJobs probe: #spin arg: -1 ] raise: AsyncJobError.
 	self assert: (AsyncJobs info at: #jobs) equals: 0
