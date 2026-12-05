@@ -13,6 +13,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Overrides-Strings-Support` and `VM-Plugins-Primitives-Overrides-Strings` (group `Overrides` too): `VMPrimitiveStringOverrides` and the methods it sends, then the override of `String>>#substrings:` (also behind `substrings`), packages of their own for the same reason;
 - `VM-Plugins-Primitives-Overrides-Packages-Support` and `VM-Plugins-Primitives-Overrides-Packages` (group `Overrides` too): `VMPrimitivePackageOverrides` and the methods that the overrides of the lookup of packages send, then `PackageOrganizer>>#packageMatchingExtensionName:`, `#basicRegisterPackage:` and `#basicUnregisterPackage:`; `-Packages-Pharo12` (Pharo 12 and 13) and `-Packages-Pharo14` (14 and later): `Package>>#name:`. Packages of their own too, for the same reason;
 - `VM-Plugins-Primitives-Overrides-Text-Support` and `VM-Plugins-Primitives-Overrides-Text` (group `Overrides` too): `VMPrimitiveTextOverrides` (the switch) and the methods that the override of `RunArray>>#copyReplaceFrom:to:with:` sends, then that override (behind the appends, replacements, concatenations and attributes of Texts), without a primitive; packages of their own for the same reason;
+- `VM-Plugins-Primitives-Overrides-LibGit` (Pharo 13 to 15, group `Overrides` too): the override of `LGitLibrary>>#initializeStructures` and `VMPrimitiveLibGitOverrides`, which compute the layouts of the LGit structures again when the image starts under another libgit2 than the one they were computed for (an image whose layouts are those of libgit2 1.4 to 1.8 aborts in its first https clone under 1.9). It requires no other package; Pharo 12, which binds libgit2 another way, does not load it;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 
 ```smalltalk
@@ -107,6 +108,13 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'VM-Plugins-Primitives-Overrides-Pharo15'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-Support' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' ) ];
 			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-Pharo15' ) ].
+	"The layouts of the LGit structures, computed again by LGitLibrary>>#initializeStructures when the image starts under another libgit2: Pharo 13 to 15 (Pharo 12 has no initializeStructures)"
+	spec for: #( #'pharo13.x' #'pharo14.x' #'pharo15.x' ) do: [
+		spec
+			package: 'VM-Plugins-Primitives-Overrides-LibGit';
+			package: 'VM-Plugins-Primitives-Overrides-Tests'
+			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides-LibGit' ) ];
+			group: 'Overrides' with: #( 'VM-Plugins-Primitives-Overrides-LibGit' ) ].
 	"The arithmetic of dates: Date>>#addMonths: is one code in Pharo 12, another in 13 and later; the subtractions of Timespan and DateAndTime and Date>>#addDays: one in Pharo 12 and 13, another in 14 and later"
 	spec for: #'pharo12.x' do: [
 		spec
