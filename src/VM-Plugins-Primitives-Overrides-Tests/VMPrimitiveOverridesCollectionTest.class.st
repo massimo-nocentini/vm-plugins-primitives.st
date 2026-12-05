@@ -3,7 +3,7 @@ I check the overrides of the enumerations of hashed collections that build a new
 
 `testDifferential` builds Dictionaries, IdentityDictionaries, Sets, IdentitySets, Bags and IdentityBags of 0 to 300 keys (SmallIntegers in order and scattered, ByteStrings, ByteSymbols, Floats, LargeIntegers, nil, and mixes of them; for the dictionaries, values nil, shared or distinct; for the bags, elements that occur 1 to 3 times), in several ways (grown from `new`, `new:` their size, `new:` four times their size, with as many other keys added then removed), and runs each enumeration both ways with blocks that select every element, none, about half, or nil, and log their arguments. The answers must be equal and of the same class, hold the same keys with the same values, the same elements, the same occurrences (the same objects), new associations where Pharo's code makes new ones (`select:` copies, `collect:`, `select:thenCollect:` and `reject:thenCollect:` make new ones; `associationsSelect:` keeps the receiver's), find every element they hold, and leave the receiver as it was; the blocks must be sent the same arguments in the same order. Only the order in which an answer enumerates its elements may differ.
 
-`testClustering` counts the comparisons of keys (`VMPrimitiveOverridesHashedKey`) in a case where Pharo's code goes quadratic at a small size: a receiver of capacity 2,213 (2 * 1,097 + 19, both in Pharo's table of primes) whose hashes lie below 2 * 2,213. `testCapacities` checks that the answers of the overrides are as large as Pharo's, `testSubclasses` that the other classes (PluggableDictionary and PluggableSet, which keep their blocks, WeakValueDictionary, KeyedTree, WeakSet) get Pharo's answers, slot for slot. `testErrors`, `testNonBoolean` and `testReceiverChanged` cover blocks that fail, answer what is not a Boolean, or add elements to the receiver. `testSwitch`, `testLoadDoits`, `testPackages` and `testWithoutItsSupport` check the switch, the doits of the baseline, the packages, and that the overrides run Pharo's code once `VM-Plugins-Primitives-Overrides-Collections-Support` is removed.
+`testClustering` counts the comparisons of keys (`VMPrimitiveOverridesHashedKey`) in a case where Pharo's code goes quadratic at a small size: a receiver of capacity 2,213 (2 * 1,097 + 19, both in Pharo's table of primes) whose hashes lie below 2 * 2,213. `testCapacities` checks that the answers of the overrides are as large as Pharo's, `testSubclasses` that the other classes (PluggableDictionary and PluggableSet, which keep their blocks, WeakValueDictionary, KeyedTree, WeakSet) get Pharo's answers, slot for slot. `testErrors`, `testNonBoolean` and `testReceiverChanged` cover blocks that fail, answer what is not a Boolean, or add elements to the receiver. `testTinyReceiversRunPharosCode` checks that receivers of fewer than 4 keys run Pharo's code after a test of their size only. `testSwitch`, `testLoadDoits`, `testPackages` and `testWithoutItsSupport` check the switch, the doits of the baseline, the packages, and that the overrides run Pharo's code once `VM-Plugins-Primitives-Overrides-Collections-Support` is removed.
 "
 Class {
 	#name : 'VMPrimitiveOverridesCollectionTest',
@@ -526,6 +526,46 @@ VMPrimitiveOverridesCollectionTest >> testSwitch [
 	self assert: VMPrimitiveCollectionOverrides active identicalTo: false.
 	VMPrimitiveOverrides hidden: false.
 	self assert: VMPrimitiveCollectionOverrides active identicalTo: true ] ensure: [ VMPrimitiveOverrides hidden: saved ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testTinyReceiversRunPharosCode [
+	"Receivers of fewer than 4 keys (Dictionary, IdentityDictionary, Set, IdentitySet) or distinct elements (Bag, IdentityBag) run Pharo's code after one test of their size, without the test of their class: with the presized methods taken out of their classes, collect:, select:, reject: and associationsSelect: of 0 to 3 keys still answer, as Pharo does, while 4 keys reach the presized method. Set>>#select: and Bag>>#select: run Collection's code themselves, without a send to super"
+
+	| presized receivers |
+	presized := {
+		            (Dictionary >> #presizedCollect:).
+		            (Dictionary >> #presizedSelect:).
+		            (Dictionary >> #presizedAssociationsSelect:).
+		            (Set >> #presizedSelect:).
+		            (Bag >> #presizedSelect:) }.
+	receivers := [ :n |
+	             {
+		             ((1 to: n) inject: Dictionary new into: [ :d :i | d at: i put: i; yourself ]).
+		             ((1 to: n) inject: IdentityDictionary new into: [ :d :i | d at: i put: i; yourself ]).
+		             (1 to: n) asSet.
+		             (1 to: n) asIdentitySet.
+		             ((1 to: n) inject: Bag new into: [ :b :i | b add: i withOccurrences: 2; yourself ]).
+		             ((1 to: n) inject: IdentityBag new into: [ :b :i | b add: i withOccurrences: 2; yourself ]) } ].
+	self deny: (Set >> #select:) sendsToSuper.
+	self deny: (Bag >> #select:) sendsToSuper.
+	[
+	presized do: [ :each | each methodClass methodDict removeKey: each selector ].
+	self ours: [
+		0 to: 3 do: [ :n |
+			(receivers value: n) do: [ :receiver |
+				| expected |
+				expected := (receiver select: [ :x | x odd ]) size.
+				self assert: expected equals: ((receiver isDictionary ifTrue: [ receiver values ] ifFalse: [ receiver asArray ]) count: [ :x | x odd ]).
+				self assert: (receiver reject: [ :x | x odd ]) size equals: receiver size - expected.
+				receiver isDictionary ifTrue: [
+					self assert: (receiver collect: [ :x | x + 1 ]) size equals: n.
+					self assert: (receiver associationsSelect: [ :a | a value odd ]) size equals: expected ] ] ].
+		(receivers value: 4) do: [ :receiver | self should: [ receiver select: [ :x | x odd ] ] raise: MessageNotUnderstood ].
+		self should: [ (receivers value: 4) first collect: [ :x | x ] ] raise: MessageNotUnderstood.
+		self should: [ (receivers value: 4) first associationsSelect: [ :x | true ] ] raise: MessageNotUnderstood ] ] ensure: [
+		presized do: [ :each | each methodClass methodDict at: each selector put: each ] ].
+	self assert: (Dictionary includesSelector: #presizedCollect:)
 ]
 
 { #category : 'tests' }

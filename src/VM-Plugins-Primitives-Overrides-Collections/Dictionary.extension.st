@@ -6,12 +6,13 @@ Dictionary >> associationsSelect: aBlock [
 	into a new dictionary, only those associations for which aBlock evaluates
 	to true."
 
-	"Override of Pharo's method (Collections-Unordered): for exactly a Dictionary or an IdentityDictionary, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedAssociationsSelect: makes the answer once, of its final size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs"
+	"Override of Pharo's method (Collections-Unordered): for exactly a Dictionary or an IdentityDictionary of 4 keys or more, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedAssociationsSelect: makes the answer once, of its final size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs: smaller receivers and the other classes (PluggableDictionary, WeakValueDictionary, the classes of users) pay one test of the size (tally < 4), or, from 4 keys on, the test of the class, before it (testing the class first cost them 5-6 ns a call, 7 % of collect: on an empty PluggableDictionary)"
 
 	| newCollection |
-	(VMPrimitiveCollectionOverridesActive == true and: [
-		 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
-		^ self presizedAssociationsSelect: aBlock ].
+	tally < 4 ifFalse: [
+		(VMPrimitiveCollectionOverridesActive == true and: [
+			 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
+			^ self presizedAssociationsSelect: aBlock ] ].
 	newCollection := self copyEmpty.
 	self associationsDo:
 		[:each |
@@ -25,12 +26,13 @@ Dictionary >> collect: aBlock [
 	resulting values into a collection that is like me. Answer with the new
 	collection."
 
-	"Override of Pharo's method (Collections-Unordered): for exactly a Dictionary or an IdentityDictionary, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedCollect: makes the answer sized for my size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (31 s for 1,000,000 SmallIntegers: VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs"
+	"Override of Pharo's method (Collections-Unordered): for exactly a Dictionary or an IdentityDictionary of 4 keys or more, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedCollect: makes the answer sized for my size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (31 s for 1,000,000 SmallIntegers: VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs: smaller receivers and the other classes (PluggableDictionary, WeakValueDictionary, the classes of users) pay one test of the size (tally < 4), or, from 4 keys on, the test of the class, before it (testing the class first cost them 5-6 ns a call, 7 % of collect: on an empty PluggableDictionary)"
 
 	| newCollection |
-	(VMPrimitiveCollectionOverridesActive == true and: [
-		 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
-		^ self presizedCollect: aBlock ].
+	tally < 4 ifFalse: [
+		(VMPrimitiveCollectionOverridesActive == true and: [
+			 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
+			^ self presizedCollect: aBlock ] ].
 	newCollection := self copyEmpty.
 	self associationsDo:[:each |
 		newCollection at: each key put: (aBlock value: each value).
@@ -81,12 +83,13 @@ Dictionary >> select: aBlock [
 	```
 	"
 
-	"Override of Pharo's method (Collections-Unordered), also behind reject: (Collection>>#reject:): for exactly a Dictionary or an IdentityDictionary, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedSelect: makes the answer once, of its final size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs"
+	"Override of Pharo's method (Collections-Unordered), also behind reject: (Collection>>#reject:): for exactly a Dictionary or an IdentityDictionary of 4 keys or more, when the global variable VMPrimitiveCollectionOverridesActive is true, presizedSelect: makes the answer once, of its final size; the code below adds to a table that grows from 5 slots, which takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). Otherwise the code below, unchanged, runs: smaller receivers and the other classes (PluggableDictionary, WeakValueDictionary, the classes of users) pay one test of the size (tally < 4), or, from 4 keys on, the test of the class, before it (testing the class first cost them 5-6 ns a call, 7 % of collect: on an empty PluggableDictionary)"
 
 	| newCollection |
-	(VMPrimitiveCollectionOverridesActive == true and: [
-		 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
-		^ self presizedSelect: aBlock ].
+	tally < 4 ifFalse: [
+		(VMPrimitiveCollectionOverridesActive == true and: [
+			 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ]) ifTrue: [
+			^ self presizedSelect: aBlock ] ].
 	newCollection := self copyEmpty.
 	self associationsDo: [ :each |
 		(aBlock value: each value) ifTrue: [ newCollection add: each copy ] ].
