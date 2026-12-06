@@ -429,8 +429,12 @@ AsyncJobs class >> startUp: resuming [
 	| restart |
 	resuming ifFalse: [ ^ self ].
 	restart := self critical: [
+		           | configured |
 		           SessionOf == Smalltalk session ifFalse: [ self resetSession ].
-		           ConfiguredBefore == true ].
+		           "taken once: a later startUp: true of this session (after an unload, say) does not configure the pool again from it"
+		           configured := ConfiguredBefore == true.
+		           ConfiguredBefore := false.
+		           configured ].
 	restart ifTrue: [
 		[ self ensureDispatcher ]
 			on: AsyncJobError
@@ -624,6 +628,7 @@ AsyncJobs class >> unload [
 				on: AsyncJobError
 				do: [ :error | error return: nil ].
 			Smalltalk unregisterExternalObject: semaphore ].
-		PoolSemaphore := PoolIndex := nil ].
+		PoolSemaphore := PoolIndex := nil.
+		ConfiguredBefore := false ].
 	SessionManager default unregisterClassNamed: self name
 ]

@@ -295,6 +295,23 @@ AsyncJobsTest >> testTerminatedStepperRestarted [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testStartUpAfterUnloadStartsNothing [
+	"A resuming start reconfigures the pool once (the earlier session had configured it); after an unload, a later startUp: true of the same session (a test, a custom startup sequence) must not configure it again from that stale information"
+
+	self requirePlugin.
+	(self probe: #noop arg: 0) wait.
+	[
+	AsyncJobs forgetSession.
+	AsyncJobs startUp: true.
+	self assert: AsyncJobs poolSemaphore notNil.
+	AsyncJobs unload.
+	AsyncJobs startUp: true.
+	self assert: AsyncJobs poolSemaphore isNil.
+	self assert: AsyncJobs dispatcherProcess isNil ] ensure: [ AsyncJobs initialize ].
+	self assert: (self probe: #noop arg: 0) wait equals: 0
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testUnloadWhileTheDispatcherEnds [
 	"The dispatcher terminated while unload holds the lock: its restart, which waits for the lock, finds that it is no longer the dispatcher and the pool no longer configured, and starts nothing"
 
