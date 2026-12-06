@@ -118,8 +118,9 @@ CallbackKitOperation >> answerPendingRequest [
 
 { #category : 'accessing' }
 CallbackKitOperation >> buffers [
+	"A copy of the destinations of my batch (nil when there are none): the plugin keeps the objects of the first send in my slot and writes the rows into them after every block; a block cannot replace them (the plugin also checks them again at every resend, and refuses changed ones with #'bad argument')"
 
-	^ buffers
+	^ buffers copy
 ]
 
 { #category : 'running' }
@@ -154,7 +155,10 @@ CallbackKitOperation >> errorFor: errorCode [
 	errorCode == #'inappropriate operation' ifTrue: [
 		^ CallbackKitError new messageText:
 			  'the operation does not belong to this primitive or library handle, or no request of it waits for this answer' ].
-	errorCode == #'bad argument' ifTrue: [ ^ CallbackKitError new messageText: 'not a CallbackKitOperation, or a bad wideProto' ].
+	errorCode == #'bad argument' ifTrue: [
+		^ CallbackKitError new messageText: (id = 0
+				   ifTrue: [ 'not a CallbackKitOperation, or a bad wideProto' ]
+				   ifFalse: [ 'the destinations of the batch or the wideProto were changed while a block ran' ]) ].
 	^ CallbackKitError new messageText: 'the primitive failed: ' , errorCode printString
 ]
 

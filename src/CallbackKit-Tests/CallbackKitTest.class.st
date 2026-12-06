@@ -571,6 +571,41 @@ CallbackKitTest >> testRunTwiceIsRefused [
 ]
 
 { #category : 'tests' }
+CallbackKitTest >> testChangedDestinationsAreRefused [
+	"buffers answers a copy of the destinations: storing into it changes nothing. Destinations changed in the operation itself while a block runs (a read-only Array, one too small, reached here with instVarNamed:) are refused at the resend (CallbackKitError, #'bad argument'), nothing is written into them, and the operation is closed"
+
+	| op values copy error readOnly |
+	self requireBackend.
+	values := Array new: 10.
+	op := self operationFor: [ :i :bytes |
+		      copy := op buffers.
+		      copy at: 1 put: (Array new: 10) beReadOnlyObject.
+		      i ].
+	self assert: (op run: [ self prims primSink: 10 into: values tag: 1 every: 5 bigBytes: 0 op: op ]) equals: 10.
+	self deny: copy identicalTo: (op instVarNamed: #buffers).
+	self assert: (values at: 8) equals: { 8 }.
+	#( #readOnly #small #bytes ) do: [ :mode |
+		values := Array new: 10.
+		readOnly := (Array new: 10) beReadOnlyObject.
+		op := self operationFor: [ :i :bytes |
+			      | buffers |
+			      buffers := op instVarNamed: #buffers.
+			      mode = #readOnly ifTrue: [ buffers at: 1 put: readOnly ].
+			      mode = #small ifTrue: [ buffers at: 1 put: (Array new: 2) ].
+			      mode = #bytes ifTrue: [ buffers at: 1 put: (ByteArray new: 80) ].
+			      i ].
+		error := [ op run: [ self prims primSink: 10 into: values tag: 1 every: 5 bigBytes: 0 op: op ] ]
+			         on: CallbackKitError
+			         do: [ :e | e ].
+		self assert: error class equals: CallbackKitError.
+		self assert: (error messageText includesSubstring: 'changed').
+		self assert: (values at: 6) isNil.
+		self assert: (readOnly allSatisfy: [ :each | each isNil ]).
+		self deny: op isLive ].
+	self assertNoLiveOperation
+]
+
+{ #category : 'tests' }
 CallbackKitTest >> testSinkOnTheOperationStack [
 	"Objects made by the plugin on the operation's stack, into a tenured destination, with scavenges in the blocks between them"
 
