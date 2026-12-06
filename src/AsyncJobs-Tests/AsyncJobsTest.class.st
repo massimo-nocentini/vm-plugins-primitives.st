@@ -366,6 +366,49 @@ AsyncJobsTest >> testCollectedBeforeSubmittedLeavesNothing [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testDroppedResultsSweptWhileIdle [
+	"Done jobs whose owner collects, polled with waitTimeout: and dropped, are discarded once the image collected them even when no job ends any more: while Delivered holds jobs the dispatcher wakes once a second and its drain sweeps"
+
+	| before deadline |
+	self requirePlugin.
+	before := self idle.
+	1 to: 20 do: [ :i | self assert: ((owner probe: 0 arg: 0) waitTimeout: 5000) ].
+	self assert: (AsyncJobs info at: #delivered) equals: (before at: #delivered) + 20.
+	Smalltalk garbageCollect.
+	deadline := Time millisecondClockValue + 5000.
+	[ (AsyncJobs info at: #delivered) > (before at: #delivered) and: [ Time millisecondClockValue < deadline ] ] whileTrue: [
+		(Delay forMilliseconds: 50) wait ].
+	self assert: (AsyncJobs info at: #delivered) equals: (before at: #delivered).
+	self assert: (self finishedDelta: before) equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testSweepAfterDeliveredGrewPastHalfTheTable [
+	"After a sweep that left more than 32,768 entries in Delivered, a doubling can never come (the VM holds 65,536 jobs): a growth of 4,096 entries since that sweep triggers the next one, without waiting a second (white box: entries of jobs that the image dropped, with ids the VM does not know)"
+
+	| saved swept |
+	self requirePlugin.
+	self idle.
+	saved := AsyncJobs classPool at: #Swept.
+	[
+	AsyncJobs critical: [
+		| delivered |
+		delivered := AsyncJobs classPool at: #Delivered.
+		1 to: 40000 + 4096 do: [ :i | delivered at: i negated put: (1 bitShift: 40) + i ].
+		AsyncJobs classPool at: #Swept put: {
+				AsyncJobs garbageCollections - 1.
+				40000.
+				Time millisecondClockValue } ].
+	swept := AsyncJobs sweepDeliveredIfCollected ] ensure: [
+		AsyncJobs critical: [
+			| delivered |
+			delivered := AsyncJobs classPool at: #Delivered.
+			(delivered keys select: [ :each | each < 0 ]) do: [ :each | delivered removeKey: each ].
+			AsyncJobs classPool at: #Swept put: saved ] ].
+	self assert: swept equals: 40000 + 4096
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testDiscardBeforeSubmit [
 	"A job discarded before its submit is refused; one discarded while its submit primitive runs (by another process) is discarded once its id is known: the VM keeps nothing of either"
 
@@ -725,6 +768,23 @@ AsyncJobsTest >> testSubmitFailureForgets [
 	before := AsyncJobs info at: #jobs.
 	self should: [ (AsyncJobs newJobFor: owner) submitWith: [ :key | Error signal: 'no submit' ] ] raise: Error.
 	self assert: (AsyncJobs info at: #jobs) equals: before
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testTableFullOfDroppedJobsTakesASubmit [
+	"The VM's table full of done jobs whose owner collects, which the image polled and dropped and no sweep discarded yet: a submit discards them (AsyncJobs class>>#sweepAtLimit) and goes on, instead of signalling AsyncJobsLimit"
+
+	| made job |
+	self requirePlugin.
+	self idle.
+	made := Array new: 65536.
+	1 to: made size do: [ :i | made at: i put: (owner probe: 0 arg: 0) ].
+	made do: [ :each | self assert: (each waitTimeout: 10000) ].
+	self assert: (AsyncJobs info at: #finished) equals: 65536.
+	made := nil.
+	job := AsyncJobs probe: #noop arg: 0.
+	self assert: job wait equals: 0.
+	self idle
 ]
 
 { #category : 'tests' }

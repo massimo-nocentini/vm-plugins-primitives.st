@@ -111,7 +111,11 @@ AsyncJobsPrimitives class >> primSubmitProbe: kind arg: anInteger key: clientKey
 
 { #category : 'failures' }
 AsyncJobsPrimitives class >> signalSubmitFailure: errorCode in: primitiveName [
-	"Signal the error of a failed submit primitive (of this plugin or of another one): AsyncJobsLimit, AsyncJobsUnavailable, or an AsyncJobError for a bad argument, the owner being unloaded or no C memory"
+	"Signal the error of a failed submit primitive (of this plugin or of another one): AsyncJobsLimit, AsyncJobsUnavailable, or an AsyncJobError for a bad argument, the owner being unloaded or no C memory. The submit primitive's method sends me as its fallback code (^ AsyncJobsPrimitives signalSubmitFailure: ec in: ...): when the VM's table was full of done jobs that the image dropped and the dispatcher had not swept yet (AsyncJobs class>>#sweepAtLimit discards them), I answer what that method answers when sent again with the same arguments. Nothing of this runs when the submit succeeds"
 
+	| sender |
+	((self errorNameOf: errorCode) == #'resource limit exceeded' and: [ AsyncJobs sweepAtLimit > 0 ]) ifTrue: [
+		sender := thisContext sender.
+		^ sender receiver perform: sender selector withArguments: sender arguments ].
 	^ self failed: errorCode in: primitiveName
 ]

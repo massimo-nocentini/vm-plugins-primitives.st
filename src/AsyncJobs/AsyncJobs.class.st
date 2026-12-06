@@ -9,7 +9,7 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 
 The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe); a done job whose owner collects keeps its key in `Jobs` and its id in `Delivered` until its result is collected or it is discarded, and when the image collected the job before that (dropped done, only polled with `isDone` or `waitTimeout:`), the dispatcher discards its C side after the next garbage collection (`sweepDelivered`; no `FinalizationRegistry`, SPEC DA-11); when the image collected the `AsyncJob` before its record came, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
 
-`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key until their records come, `Delivered` those of the done jobs whose results are still to collect, `Swept` the state of the last sweep of `Delivered`, `Held` the jobs that have `whenDone:` blocks or a waiting process (held until their blocks run and their waiters wake: a process blocked on a job's Semaphore is reachable only through the job). `Lock`, a Mutex, guards them and the configuration.
+`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key until their records come, `Delivered` those of the done jobs whose results are still to collect, `Swept` the state of the last sweep of `Delivered`, `SweepAlarm` the pending process that wakes the dispatcher a second after a drain left `Delivered` not empty (so that dropped jobs are swept when no job ends any more; a submit that finds the VM's table full sweeps too, and runs again when it discarded some), `Held` the jobs that have `whenDone:` blocks or a waiting process (held until their blocks run and their waiters wake: a process blocked on a job's Semaphore is reachable only through the job). `Lock`, a Mutex, guards them and the configuration.
 
 I am a system class of the SessionManager: at a resuming start (`startUp: true`) the VM has no trace of the jobs of the earlier session; I forget them, mark them stale (their waiters wake and get `AsyncJobStale`), and, when the earlier session had configured the pool, register a fresh semaphore, configure the pool again (with `threads:` as it was set) and start a fresh dispatcher (and stepper). Each `AsyncJob` holds the token of its session (`session`) and never passes an id of an earlier session to the VM. A save while jobs run needs nothing: their inputs and outputs are C memory. Nothing is done at quit: the threads end with the process.
 "
@@ -33,12 +33,25 @@ Class {
 		'SessionOf',
 		'Stepper',
 		'StepperSemaphore',
+		'SweepAlarm',
 		'Swept',
 		'Threads'
 	],
 	#category : 'AsyncJobs',
 	#package : 'AsyncJobs'
 }
+
+{ #category : 'private' }
+AsyncJobs class >> armSweepAlarm [
+	"Unless one is pending, start an alarm that wakes the dispatcher a second from now (it signals the pool's semaphore of that moment: a new session or an unload may have replaced it meanwhile): Delivered holds jobs, and the image may drop them when no job ends any more. One Delay per second at most, not one per drain"
+
+	SweepAlarm ifNotNil: [ ^ self ].
+	SweepAlarm := [
+	              [ (Delay forMilliseconds: 1000) wait ] ensure: [ SweepAlarm := nil ].
+	              PoolSemaphore ifNotNil: [ :semaphore | semaphore signal ] ]
+		              forkAt: Processor lowIOPriority
+		              named: 'AsyncJobs sweep alarm'
+]
 
 { #category : 'waiting' }
 AsyncJobs class >> checkMayWait [
@@ -64,7 +77,7 @@ AsyncJobs class >> critical: aBlock [
 
 { #category : 'private' }
 AsyncJobs class >> dispatchOn: aSemaphore [
-	"The loop of the dispatcher: drain the completion ring, then wait until the VM signals that it is no longer empty. A dispatcher that was replaced (ensureDispatcher found it suspended) passes the signal on to its successor and ends"
+	"The loop of the dispatcher: drain the completion ring, then wait until the VM signals that it is no longer empty (or, while Delivered holds jobs, until an alarm a second later: armSweepAlarm). A dispatcher that was replaced (ensureDispatcher found it suspended) passes the signal on to its successor and ends"
 
 	| buffer me |
 	buffer := Array new: 3 * 1024.
@@ -73,6 +86,8 @@ AsyncJobs class >> dispatchOn: aSemaphore [
 	[ self drainInto: buffer ]
 		on: AsyncJobError
 		do: [ :error | error return: nil ].
+	"while done jobs wait for their results, an alarm wakes me a second later, so that the drain sweeps the ones the image dropped (sweepDeliveredIfCollected) also when no job ends any more"
+	(Delivered isNil or: [ Delivered isEmpty ]) ifFalse: [ self armSweepAlarm ].
 	aSemaphore wait.
 	Dispatcher == me ] whileTrue.
 	aSemaphore signal
@@ -462,14 +477,26 @@ AsyncJobs class >> sweepDelivered [
 ]
 
 { #category : 'private' }
-AsyncJobs class >> sweepDeliveredIfCollected [
-	"sweepDelivered when garbage collections ran since the last sweep (only they drop jobs) and either Delivered doubled since then or a second passed: a sweep reads every entry, so that many results held by the image are not read again at every drain"
+AsyncJobs class >> sweepAtLimit [
+	"A submit found the VM's table full: discard the done jobs that the image dropped (after a full garbage collection when no dropped one was known yet); answer how many were discarded, so that the submit is tried again when there were some (AsyncJobsPrimitives class>>#signalSubmitFailure:in:)"
 
-	| gcs |
+	| swept |
+	swept := self sweepDelivered.
+	swept > 0 ifTrue: [ ^ swept ].
+	Smalltalk garbageCollect.
+	^ self sweepDelivered
+]
+
+{ #category : 'private' }
+AsyncJobs class >> sweepDeliveredIfCollected [
+	"sweepDelivered when garbage collections ran since the last sweep (only they drop jobs) and either Delivered grew since then (doubled, or by 4,096 entries: the VM holds 65,536 jobs, so a doubling of more than 32,768 could never come) or a second passed: a sweep reads every entry, so that many results held by the image are not read again at every drain"
+
+	| gcs last |
 	gcs := self garbageCollections.
 	Swept ifNil: [ ^ self sweepDelivered ].
+	last := Swept at: 2.
 	(Swept first = gcs or: [
-		 Delivered size < (2 * (Swept at: 2)) and: [ Time millisecondClockValue - (Swept at: 3) < 1000 ] ]) ifTrue: [ ^ 0 ].
+		 Delivered size < (2 * last min: last + 4096) and: [ Time millisecondClockValue - (Swept at: 3) < 1000 ] ]) ifTrue: [ ^ 0 ].
 	^ self sweepDelivered
 ]
 
