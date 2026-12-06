@@ -112,6 +112,16 @@ AsyncJob >> discard [
 ]
 
 { #category : 'private' }
+AsyncJob >> discardId: anId [
+	"Free the C side of anId, my id, in my session (an id that the VM no longer knows is answered as not found)"
+
+	session == AsyncJobs session ifFalse: [ ^ self ].
+	[ AsyncJobsPrimitives primDiscard: anId ]
+		on: AsyncJobError
+		do: [ :error | error return: nil ]
+]
+
+{ #category : 'private' }
 AsyncJob >> discardFinished [
 	"Free my C side (I finished)"
 
@@ -136,22 +146,28 @@ AsyncJob >> finishedValue [
 ]
 
 { #category : 'private' }
-AsyncJob >> finishedWith: stateCode value: anInteger [
-	"My record (or a discard before I finished): store my end, wake my waiters and run my whenDone: blocks, once"
+AsyncJob >> endLocked: stateCode value: anInteger [
+	"Store my end, once (the lock of AsyncJobs is held): answer the Semaphores of my waiters and my whenDone: blocks, to wake and run (wake:run:) once the lock is released, or nil when I had finished"
 
-	| blocks semaphores |
-	AsyncJobs critical: [
-		self isFinishedState ifTrue: [ ^ self ].
-		state := #( #queued #running #done #failed #cancelled ) at: stateCode + 1 ifAbsent: [ #failed ].
-		self isFinishedState ifFalse: [ state := #failed ].
-		value := anInteger.
-		state == #done ifTrue: [ progress := anInteger ].
-		blocks := handlers.
-		handlers := nil.
-		semaphores := waiters.
-		waiters := nil.
-		AsyncJobs release: self ].
-	self wake: semaphores run: blocks
+	| ending |
+	self isFinishedState ifTrue: [ ^ nil ].
+	state := #( #queued #running #done #failed #cancelled ) at: stateCode + 1 ifAbsent: [ #failed ].
+	self isFinishedState ifFalse: [ state := #failed ].
+	value := anInteger.
+	state == #done ifTrue: [ progress := anInteger ].
+	ending := Array with: waiters with: handlers.
+	handlers := nil.
+	waiters := nil.
+	AsyncJobs release: self.
+	^ ending
+]
+
+{ #category : 'private' }
+AsyncJob >> finishedWith: stateCode value: anInteger [
+	"A discard before I finished (my record goes through AsyncJobs class>>#finished:state:value:): store my end, wake my waiters and run my whenDone: blocks, once"
+
+	(AsyncJobs critical: [ self endLocked: stateCode value: anInteger ]) ifNotNil: [ :ending |
+		self wake: ending first run: ending last ]
 ]
 
 { #category : 'accessing' }
@@ -163,7 +179,7 @@ AsyncJob >> id [
 
 { #category : 'accessing' }
 AsyncJob >> id: anInteger [
-	"The owner's submit primitive answered anInteger (prefer submitWith:)"
+	"The owner's submit primitive answered anInteger (prefer submitWith:). My id is known before AsyncJobs is told (submitted:), so that a discard of a process that runs meanwhile frees it"
 
 	id := anInteger.
 	state == #new ifTrue: [ state := #queued ].
@@ -310,13 +326,22 @@ AsyncJob >> state [
 
 { #category : 'actions' }
 AsyncJob >> submitWith: aBlock [
-	"Submit me: aBlock, with my key, runs the owner's submit primitive and answers the VM's id. Answer myself. When aBlock fails I am forgotten and its error goes on"
+	"Submit me: aBlock, with my key, runs the owner's submit primitive and answers the VM's id. Answer myself. When aBlock fails I am forgotten and its error goes on; when the submitter is terminated after aBlock answered the id and before AsyncJobs knows it, the job is discarded (nothing else could discard it). A job discarded before its submit is refused (AsyncJobError)"
 
-	| anId |
-	anId := [ aBlock value: key ] ifCurtailed: [
-		        AsyncJobs forget: self.
-		        discarded := true ].
-	self id: anId
+	| anId handedOff |
+	discarded ifTrue: [
+		^ AsyncJobError new
+			  job: self;
+			  signal: 'the job was discarded before its submit' ].
+	handedOff := false.
+	[
+	anId := aBlock value: key.
+	self id: anId.
+	handedOff := true ] ifCurtailed: [
+		handedOff ifFalse: [
+			AsyncJobs forget: self.
+			discarded := true.
+			anId ifNotNil: [ self discardId: anId ] ] ]
 ]
 
 { #category : 'evaluating' }

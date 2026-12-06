@@ -311,6 +311,90 @@ AsyncJobsTest >> testUnloadWhileTheDispatcherEnds [
 	self assert: (self probe: #noop arg: 0) wait equals: 0
 ]
 
+{ #category : 'helpers' }
+AsyncJobsTest >> finishedDelta: before [
+	"The jobs finished and not discarded in the VM since before (an AsyncJobs info), once the pool is quiet"
+
+	| info |
+	(Delay forMilliseconds: 300) wait.
+	info := AsyncJobs info.
+	^ (info at: #finished) - (before at: #finished)
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testRecordBeforeTheSubmitterGoesOn [
+	"The record of a job comes while its submitter is preempted between the submit primitive and submitted:, and the submitter runs again between the two halves of the delivery (the dispatcher removed the key and has not stored the end yet): the job must still be discarded, by one of them. Forced: a process of high priority holds the lock while the dispatcher waits for it, then waits for it again, so that it takes it back the moment the dispatcher's first critical: ends"
+
+	| before job anId done |
+	self requirePlugin.
+	self idle.
+	before := AsyncJobs info.
+	job := AsyncJobs newJobFor: AsyncJobs collects: false.
+	done := false.
+	[
+	AsyncJobs critical: [
+		anId := AsyncJobsPrimitives primSubmitProbe: 0 arg: 0 key: job key.
+		"the dispatcher drains the record and waits for the lock in finished:state:value:"
+		(Delay forMilliseconds: 100) wait ].
+	AsyncJobs critical: [  ].
+	job id: anId.
+	done := true ] forkAt: Processor timingPriority - 1.
+	self waitUntil: [ done ].
+	self assert: (self finishedDelta: before) equals: 0.
+	self assert: job isDiscarded
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testDiscardBeforeSubmit [
+	"A job discarded before its submit is refused; one discarded while its submit primitive runs (by another process) is discarded once its id is known: the VM keeps nothing of either"
+
+	| before job |
+	self requirePlugin.
+	self idle.
+	before := AsyncJobs info.
+	job := AsyncJobs newJobFor: AsyncJobs collects: false.
+	job discard.
+	self
+		should: [ job submitWith: [ :key | AsyncJobsPrimitives primSubmitProbe: 0 arg: 0 key: key ] ]
+		raise: AsyncJobError.
+	self assert: (self finishedDelta: before) equals: 0.
+	job := AsyncJobs newJobFor: AsyncJobs collects: false.
+	job submitWith: [ :key |
+		| anId |
+		anId := AsyncJobsPrimitives primSubmitProbe: 0 arg: 0 key: key.
+		job discard.
+		anId ].
+	self assert: job isDiscarded.
+	self assert: (self finishedDelta: before) equals: 0
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testSubmitterTerminatedAfterThePrimitive [
+	"A submitter terminated after the submit primitive answered the id, before AsyncJobs knows it (stepped there, then terminated): the job is discarded, the VM keeps nothing of it"
+
+	| before job process steps found context |
+	self requirePlugin.
+	self idle.
+	before := AsyncJobs info.
+	job := AsyncJobs newJobFor: AsyncJobs collects: false.
+	process := [ job submitWith: [ :key | AsyncJobsPrimitives primSubmitProbe: 0 arg: 0 key: key ] ] newProcess.
+	process priority: Processor userBackgroundPriority.
+	steps := 0.
+	found := false.
+	[ found or: [ steps > 100000 ] ] whileFalse: [
+		context := process suspendedContext.
+		(context homeMethod == (AsyncJob >> #submitWith:) and: [ (context tempNamed: 'anId') notNil ])
+			ifTrue: [ found := true ]
+			ifFalse: [
+				process step.
+				steps := steps + 1 ] ].
+	self assert: found.
+	self assert: job id isNil.
+	process terminate.
+	self assert: job isDiscarded.
+	self assert: (self finishedDelta: before) equals: 0
+]
+
 { #category : 'tests' }
 AsyncJobsTest >> testErrorsSession [
 

@@ -172,16 +172,18 @@ AsyncJobs class >> errorTextFor: anInteger [
 AsyncJobs class >> finished: key state: stateCode value: anInteger [
 	"Deliver a record of the completion ring"
 
-	| job id |
+	| job id ending |
 	self critical: [
 		job := Jobs at: key ifAbsent: [ nil ].
 		Jobs removeKey: key ifAbsent: [ nil ].
-		id := Ids removeKey: key ifAbsent: [ nil ] ].
+		id := Ids removeKey: key ifAbsent: [ nil ].
+		"the end is stored under the same lock that removes the key: a submitter that finds the key gone (submitted:) finds the job done"
+		job ifNotNil: [ ending := job endLocked: stateCode value: anInteger ] ].
 	job ifNil: [
 		"the image collected the job (or discarded it, which forgot its id)"
 		id ifNotNil: [ AsyncJobsPrimitives primDiscard: id ].
 		^ self ].
-	job finishedWith: stateCode value: anInteger.
+	ending ifNotNil: [ job wake: ending first run: ending last ].
 	id ifNil: [ ^ self ]. "the submitter goes on with the id (submitted:)"
 	job discardsWhenFinished
 		ifTrue: [ job discardFinished ]
@@ -442,7 +444,7 @@ AsyncJobs class >> stopStepper [
 
 { #category : 'private' }
 AsyncJobs class >> submitted: aJob [
-	"The owner's submit primitive answered aJob's id: keep it under its key, so that the dispatcher can discard the job if the image collects it. When the record came first (the job finished before the submitter went on), discard the C side now if nothing is to be collected"
+	"The owner's submit primitive answered aJob's id: keep it under its key, so that the dispatcher can discard the job if the image collects it. When the key is gone, either the record came first (the job finished before the submitter went on; the dispatcher stored its end under the lock that removed the key, so it is done): discard the C side now if nothing is to be collected; or the job was discarded meanwhile (by another process, while the submit primitive ran): discard its id, which the discard may not have known"
 
 	| registered |
 	registered := self critical: [
@@ -451,10 +453,14 @@ AsyncJobs class >> submitted: aJob [
 				              Ids at: aJob key put: aJob id.
 				              true ]
 			              ifFalse: [ false ] ].
-	(registered not and: [ aJob isDone ]) ifTrue: [
-		aJob discardsWhenFinished
-			ifTrue: [ aJob discardFinished ]
-			ifFalse: [ aJob registerBackstop ] ].
+	registered ifFalse: [
+		aJob isDiscarded
+			ifTrue: [ aJob discardId: aJob id ]
+			ifFalse: [
+				aJob isDone ifTrue: [
+					aJob discardsWhenFinished
+						ifTrue: [ aJob discardFinished ]
+						ifFalse: [ aJob registerBackstop ] ] ] ].
 	Mode = 2 ifTrue: [ self kickStepper ]
 ]
 
