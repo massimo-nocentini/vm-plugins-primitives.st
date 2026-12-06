@@ -86,7 +86,7 @@ VMPrimitiveCollectionOverrides class >> presizeContentsOf: aBag toHold: count [
 
 { #category : 'helpers' }
 VMPrimitiveCollectionOverrides class >> reject: rejectBlock thenCollect: collectBlock of: aDictionary from: start to: limit into: newDictionary [
-	"The rest of Dictionary>>#reject:thenCollect: (the override), from the slot start of aDictionary to limit (the size of the Array it had when the loop began, as Pharo's loop reads it once), once newDictionary holds 64 keys: the associations that Pharo's at:put: would make (Association key:value:) gathered (in Arrays of 4,096 slots at most), then added to newDictionary after it is grown at once to the capacity they would grow it to. A class-side method, which a process parked in the override's loop while my package is unloaded still finds in my obsolete class"
+	"The rest of Dictionary>>#reject:thenCollect: (the override), from the slot start of aDictionary to limit (the size of the Array it had when the loop began, as Pharo's loop reads it once), once newDictionary holds 64 keys, reading each slot from the Array that aDictionary has after the blocks ran for the slot before (a block that grows it replaces it, and Pharo's loop goes on in the new one): the associations that Pharo's at:put: would make (Association key:value:) gathered (in Arrays of 4,096 slots at most), then added to newDictionary after it is grown at once to the capacity they would grow it to. A class-side method, which a process parked in the override's loop while my package is unloaded still finds in my obsolete class"
 
 	| slots full chunk fill |
 	slots := aDictionary array.
@@ -99,7 +99,9 @@ VMPrimitiveCollectionOverrides class >> reject: rejectBlock thenCollect: collect
 					chunk ifNotNil: [ full := self chunks: full with: chunk ].
 					chunk := Array new: ((aDictionary size min: 4096) max: 16).
 					fill := 0 ].
-				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ] ] ].
+				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ].
+			"the blocks may have grown aDictionary, which replaces its Array: the next slot is read from the new one, as in Pharo's loop"
+			slots := aDictionary array ] ].
 	chunk ifNil: [ ^ newDictionary ].
 	^ self add: full and: chunk upTo: fill to: newDictionary
 ]
@@ -119,7 +121,9 @@ VMPrimitiveCollectionOverrides class >> select: selectBlock thenCollect: collect
 					chunk ifNotNil: [ full := self chunks: full with: chunk ].
 					chunk := Array new: ((aDictionary size min: 4096) max: 16).
 					fill := 0 ].
-				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ] ] ].
+				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ].
+			"the blocks may have grown aDictionary, which replaces its Array: the next slot is read from the new one, as in Pharo's loop"
+			slots := aDictionary array ] ].
 	chunk ifNil: [ ^ newDictionary ].
 	^ self add: full and: chunk upTo: fill to: newDictionary
 ]

@@ -816,6 +816,33 @@ VMPrimitiveOverridesCollectionTest >> testReceiverGrownBySelect [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testReceiverGrownBySelectThenCollect [
+	"Dictionary>>#select:thenCollect: and #reject:thenCollect: (Dictionary and IdentityDictionary of 200 keys) whose select or reject block adds 200 keys to the receiver at its 70th evaluation (past the 64th key put, where the rest of the loop runs in VMPrimitiveCollectionOverrides), so that its array is replaced: Pharo's loop reads the slots of the new array from where it was, up to the first array's size, and so does the rest of the override. The same answers and the same evaluations, both ways"
+
+	{ Dictionary. IdentityDictionary } do: [ :class |
+		#( #select:thenCollect: #reject:thenCollect: ) do: [ :selector |
+			| run expected actual |
+			run := [
+			       | d evaluations log answer |
+			       d := class new.
+			       1 to: 200 do: [ :i | d at: i put: i ].
+			       evaluations := 0.
+			       log := OrderedCollection new.
+			       answer := d
+				                 perform: selector
+				                 with: [ :v |
+					                 log add: v.
+					                 (evaluations := evaluations + 1) = 70 ifTrue: [ 1001 to: 1200 do: [ :k | d at: k put: k ] ].
+					                 selector == #select:thenCollect: ]
+				                 with: [ :v | v * 10 ].
+			       { answer. log asArray } ].
+			expected := self pharo: run.
+			actual := self ours: run.
+			self assert: actual second equals: expected second.
+			self assert: actual first equals: expected first ] ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testSelectionsPast64Elements [
 	"What the class comment of VMPrimitiveCollectionOverrides says of the selections past their 64th element, which send hash and = to the elements they gathered after every block has run: an error of hash of the 70th element selected comes after the block ran for all 200 elements (Pharo's code: after 70), the same error; a block that returns non-locally at its 80th evaluation leaves the method there, both ways; and Dictionary>>#collect: grows its answer for the receiver's size before the block runs. The answers are Pharo's otherwise"
 
