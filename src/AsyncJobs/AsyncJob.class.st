@@ -8,6 +8,7 @@ I am one asynchronous job of the VM's pool (see `AsyncJobs`). An owner (the Smal
 - `state`: `#new` (not submitted), `#queued`, `#running` (asked to the VM), `#done`, `#failed`, `#cancelled` (delivered by the dispatcher), `#stale` (submitted in an earlier session). `isDone` is true once the dispatcher delivered my end (or I am stale).
 - `progress`: the counter my steps store (live while I run; the last one once I am done).
 - `whenDone: aBlock`: `aBlock cull: self`, in a new process at the priority of the process that sent it, once I finished (at once if I had); I am held until then.
+- While a process waits for me (`wait`, `result`, `waitTimeout:`) I am held too, so that a forked process that waits, which nothing else references, is not collected with me before my end.
 - `discard`: cancels me if I run, and frees my C side now; my waiters then get `AsyncJobCancelled`.
 
 A job of an owner that collects, delivered done and then dropped without `result` or `discard`, is discarded when the image collects it (`AsyncJobFinalizer`, registered at the delivery).
@@ -37,6 +38,16 @@ Class {
 	#category : 'AsyncJobs',
 	#package : 'AsyncJobs'
 }
+
+{ #category : 'private' }
+AsyncJob >> addWaiter [
+	"A new Semaphore that my end signals, or nil when I finished. While a process waits on it, AsyncJobs holds me: the waiting process is reachable only through me (my waiters, then the Semaphore it waits on) and I only through it, and Jobs holds me weakly, so a process forked to wait, which nothing else references, would be collected with me at the next full garbage collection, its ensure: blocks never run"
+
+	^ AsyncJobs critical: [
+		  self isFinishedState ifFalse: [
+			  AsyncJobs hold: self.
+			  (waiters ifNil: [ waiters := OrderedCollection new ]) add: Semaphore new ] ]
+]
 
 { #category : 'private' }
 AsyncJob >> beStale [
@@ -216,6 +227,16 @@ AsyncJob >> progress [
 	^ buffer at: 2
 ]
 
+{ #category : 'private' }
+AsyncJob >> removeWaiter: aSemaphore [
+	"A waiter left before my end (terminated, timed out): forget its Semaphore; AsyncJobs stops holding me when no process waits for me and I have no whenDone: block"
+
+	AsyncJobs critical: [
+		waiters ifNotNil: [
+			waiters remove: aSemaphore ifAbsent: [ nil ].
+			(waiters isEmpty and: [ handlers isNil ]) ifTrue: [ AsyncJobs release: self ] ] ]
+]
+
 { #category : 'accessing' }
 AsyncJob >> result [
 	"My result, once I finished (waiting until then): collected once from my owner. Signal AsyncJobFailed, AsyncJobCancelled or AsyncJobStale otherwise"
@@ -321,10 +342,9 @@ AsyncJob >> waitUntilDone [
 	AsyncJobs checkMayWait.
 	AsyncJobs ensureDispatcher.
 	AsyncJobs kickStepper.
-	mine := AsyncJobs critical: [
-		        self isFinishedState ifFalse: [ (waiters ifNil: [ waiters := OrderedCollection new ]) add: Semaphore new ] ].
+	mine := self addWaiter.
 	mine ifNil: [ ^ self ].
-	[ mine wait ] ifCurtailed: [ AsyncJobs critical: [ waiters ifNotNil: [ waiters remove: mine ifAbsent: [ nil ] ] ] ]
+	[ mine wait ] ifCurtailed: [ self removeWaiter: mine ]
 ]
 
 { #category : 'waiting' }
@@ -336,11 +356,9 @@ AsyncJob >> waitTimeout: milliseconds [
 	(Processor activeProcess == AsyncJobs dispatcherProcess or: [ VMServices mayWait not ]) ifTrue: [ ^ false ].
 	AsyncJobs ensureDispatcher.
 	AsyncJobs kickStepper.
-	mine := AsyncJobs critical: [
-		        self isFinishedState ifFalse: [ (waiters ifNil: [ waiters := OrderedCollection new ]) add: Semaphore new ] ].
+	mine := self addWaiter.
 	mine ifNil: [ ^ true ].
-	[ mine waitTimeoutMilliseconds: milliseconds ] ensure: [
-		AsyncJobs critical: [ waiters ifNotNil: [ waiters remove: mine ifAbsent: [ nil ] ] ] ].
+	[ mine waitTimeoutMilliseconds: milliseconds ] ensure: [ self removeWaiter: mine ].
 	^ self isDone
 ]
 

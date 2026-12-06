@@ -249,6 +249,26 @@ AsyncJobsTest >> testFail [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testForkedWaiterSurvivesGarbageCollection [
+	"A process forked to wait for a job, which nothing else references, is reachable only through the job, which Jobs holds weakly: AsyncJobs holds the job while the process waits, so that a full garbage collection does not take both, the process gets its result and its ensure: block runs. A waiter that times out or is terminated leaves nothing held"
+
+	| done ensured job |
+	self requirePlugin.
+	self idle.
+	done := ensured := false.
+	[ [ (AsyncJobs probe: #spin arg: 300000) wait. done := true ] ensure: [ ensured := true ] ] forkAt: Processor activePriority + 1.
+	self assert: (AsyncJobs info at: #held) equals: 1.
+	Smalltalk garbageCollect; garbageCollect.
+	self waitUntil: [ ensured ].
+	self assert: done.
+	self assert: (AsyncJobs info at: #held) equals: 0.
+	job := self spin: 10000000.
+	self deny: (job waitTimeout: 1).
+	(([ job wait ] forkAt: Processor activePriority + 1) ) terminate.
+	self assert: (AsyncJobs info at: #held) equals: 0
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testInfo [
 
 	| info |

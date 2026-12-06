@@ -9,7 +9,7 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 
 The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
 
-`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key, `Held` the jobs that have `whenDone:` blocks (held until their blocks run). `Lock`, a Mutex, guards them and the configuration.
+`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key, `Held` the jobs that have `whenDone:` blocks or a waiting process (held until their blocks run and their waiters wake: a process blocked on a job's Semaphore is reachable only through the job). `Lock`, a Mutex, guards them and the configuration.
 
 I am a system class of the SessionManager: at a resuming start (`startUp: true`) the VM has no trace of the jobs of the earlier session; I forget them, mark them stale (their waiters wake and get `AsyncJobStale`), and, when the earlier session had configured the pool, register a fresh semaphore, configure the pool again (with `threads:` as it was set) and start a fresh dispatcher (and stepper). Each `AsyncJob` holds the token of its session (`session`) and never passes an id of an earlier session to the VM. A save while jobs run needs nothing: their inputs and outputs are C memory. Nothing is done at quit: the threads end with the process.
 "
@@ -193,7 +193,7 @@ AsyncJobs class >> forget: aJob [
 
 { #category : 'private' }
 AsyncJobs class >> hold: aJob [
-	"Keep aJob until its whenDone: blocks ran (the lock is held)"
+	"Keep aJob until its whenDone: blocks ran and its waiters woke (the lock is held)"
 
 	Held add: aJob
 ]
@@ -320,7 +320,7 @@ AsyncJobs class >> probe: kind arg: anInteger [
 
 { #category : 'private' }
 AsyncJobs class >> release: aJob [
-	"aJob's whenDone: blocks are taken (the lock is held)"
+	"aJob's whenDone: blocks and waiters are taken, or it has neither left (the lock is held)"
 
 	Held ifNotNil: [ Held remove: aJob ifAbsent: [ nil ] ]
 ]
