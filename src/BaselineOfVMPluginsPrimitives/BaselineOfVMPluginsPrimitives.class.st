@@ -192,7 +192,7 @@ BaselineOfVMPluginsPrimitives >> collectionsOverridesPostLoad [
 
 { #category : 'doits' }
 BaselineOfVMPluginsPrimitives >> collectionsOverridesPreLoad [
-	"Before VM-Plugins-Primitives-Overrides-Collections is loaded: its overrides read the global variable VMPrimitiveCollectionOverridesActive, which must exist when they are compiled (an undeclared one would raise UndeclaredVariableRead in the enumerations of every Dictionary of 32 keys or more until the load ends), and Monticello installs them one by one: it is set to #loading (VMPrimitiveCollectionOverrides class>>#loading), so that they run Pharo's code until collectionsOverridesPostLoad"
+	"Before VM-Plugins-Primitives-Overrides-Collections is loaded: its overrides read the global variable VMPrimitiveCollectionOverridesActive, which must exist when they are compiled (an undeclared one would raise UndeclaredVariableRead in the enumerations of every Dictionary of 4 keys or more until the load ends), and Monticello installs them one by one: it is set to #loading (VMPrimitiveCollectionOverrides class>>#loading), so that they run Pharo's code until collectionsOverridesPostLoad"
 
 	Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: #loading
 ]
