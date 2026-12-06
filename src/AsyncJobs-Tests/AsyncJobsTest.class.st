@@ -490,6 +490,8 @@ AsyncJobsTest >> testInfo [
 
 	| info |
 	self requirePlugin.
+	"the pool is configured at the first submit, wait or ensureDispatcher of the session: run alone, the test configures it"
+	AsyncJobs ensureDispatcher.
 	info := AsyncJobs info.
 	self assert: (info at: #protocol) equals: 1.
 	self assert: (info at: #version) equals: 'AsyncJobsPlugin 1.0'.
@@ -726,7 +728,11 @@ AsyncJobsTest >> testTableFull [
 AsyncJobsTest >> testUnavailable [
 	"Without the plugin, a submit signals AsyncJobsUnavailable and the pool has no thread"
 
+	| setting |
 	AsyncJobs isAvailable ifTrue: [ self skip: 'the VM has the AsyncJobsPlugin' ].
+	setting := AsyncJobs threadsSetting.
+	self should: [ AsyncJobs threads: (setting = 3 ifTrue: [ 2 ] ifFalse: [ 3 ]) ] raise: AsyncJobsUnavailable.
+	self assert: AsyncJobs threadsSetting equals: setting.
 	self should: [ AsyncJobs probe: #noop arg: 0 ] raise: AsyncJobsUnavailable.
 	self should: [ AsyncJobs newJobFor: owner ] raise: AsyncJobsUnavailable.
 	self should: [ AsyncJobs info ] raise: AsyncJobsUnavailable.

@@ -6,7 +6,7 @@ I am one asynchronous job of the VM's pool (see `AsyncJobs`). An owner (the Smal
 - `result`: as `wait`; the result is collected once (my owner's `collectAsyncJob:`, in the calling process), my C side is then discarded, and the answer kept.
 - `cancel`: asks me to stop; I still report once (cancelled, or done or failed if I finished first).
 - `state`: `#new` (not submitted), `#queued`, `#running` (asked to the VM), `#done`, `#failed`, `#cancelled` (delivered by the dispatcher), `#stale` (submitted in an earlier session). `isDone` is true once the dispatcher delivered my end (or I am stale).
-- `progress`: the counter my steps store (live while I run; the last one once I am done).
+- `progress`: the counter my steps store (live while I run; the last one once I am done; 0 once I failed or was cancelled, whose records carry a code instead).
 - `whenDone: aBlock`: `aBlock cull: self`, in a new process at the priority of the process that sent it, once I finished (at once if I had); I am held until then.
 - While a process waits for me (`wait`, `result`, `waitTimeout:`) I am held too, so that a forked process that waits, which nothing else references, is not collected with me before my end.
 - `discard`: cancels me if I run, and frees my C side now; my waiters then get `AsyncJobCancelled`.
@@ -237,7 +237,7 @@ AsyncJob >> printOn: aStream [
 
 { #category : 'accessing' }
 AsyncJob >> progress [
-	"The counter my steps store: asked to the VM while I run, the last one once I finished"
+	"The counter my steps store: asked to the VM while I run, the last one once I am done; 0 once I failed or was cancelled (the record of a failed or cancelled job carries its code, or 0, not its progress)"
 
 	| buffer |
 	(self isDone or: [ id isNil or: [ discarded ] ]) ifTrue: [ ^ progress ].

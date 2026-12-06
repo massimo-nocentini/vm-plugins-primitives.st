@@ -4,7 +4,7 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 - `isAvailable`: the VM has the `AsyncJobsPlugin` (protocol 1); else every submit signals `AsyncJobsUnavailable`;
 - `threads`, `threads:` (0..64, nil for the VM's default; 0 is slice mode: my stepper runs the steps at `Processor userBackgroundPriority`, 20 ms at a time), `info` (a Dictionary: the VM's counters and mine);
 - `newJobFor: anOwner`: a new `AsyncJob`, registered under a fresh key before the owner's submit primitive runs (`AsyncJob>>#submitWith:`); its owner answers `collectAsyncJob:` (the result, collected once from the plugin's C state) and `errorTextFor:` (the text of a failure code);
-- `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks;
+- `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks; `#spin` counts microseconds of wall-clock time from its first step (a thread that is descheduled still counts), and its progress is that count;
 - `ensureDispatcher`: every submit, every wait and every `whenDone:` sends it, so that a dispatcher (or a slice-mode stepper) that was suspended (halted in a debugger, sent `suspend`) is replaced; a dispatcher or a stepper that is terminated (by the debugger, by a user) starts its successor itself, so that the waits already blocked end too, unless the pool was unloaded meanwhile (`unload`).
 
 The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
@@ -320,7 +320,7 @@ AsyncJobs class >> poolSemaphore [
 
 { #category : 'jobs' }
 AsyncJobs class >> probe: kind arg: anInteger [
-	"A submitted probe job of the AsyncJobsPlugin: kind #noop, #spin or #sleep anInteger microseconds (#sleep not on WebAssembly), #fail with the code anInteger negated (anInteger >= 1). Its result is its value"
+	"A submitted probe job of the AsyncJobsPlugin: kind #noop, #spin or #sleep anInteger microseconds (#sleep not on WebAssembly; #spin counts microseconds of wall-clock time from its first step), #fail with the code anInteger negated (anInteger >= 1). Its result is its value"
 
 	| code |
 	code := #( #noop #spin #sleep #fail ) indexOf: kind.
@@ -493,17 +493,26 @@ AsyncJobs class >> threadsSetting [
 
 { #category : 'accessing' }
 AsyncJobs class >> threads: anIntegerOrNil [
-	"Set the threads of the pool: 0..64 (0: slice mode, my stepper runs the steps on the VM thread), or nil for the VM's default, min(4, CPUs). Kept for the next sessions too. Signal AsyncJobsUnavailable without the plugin"
+	"Set the threads of the pool: 0..64 (0: slice mode, my stepper runs the steps on the VM thread), or nil for the VM's default, min(4, CPUs). Kept for the next sessions too, once the VM took it. Signal AsyncJobsUnavailable without the plugin (the setting is then left as it was)"
 
 	(anIntegerOrNil isNil or: [ anIntegerOrNil isInteger and: [ anIntegerOrNil between: 0 and: 64 ] ])
 		ifFalse: [ ^ self error: 'the threads of the pool are 0 to 64, or nil' ].
 	self critical: [
-		| threads |
+		| previous fresh |
+		previous := Threads.
 		Threads := anIntegerOrNil.
+		[
+		self isAvailableLocked ifFalse: [ AsyncJobsUnavailable signal ].
+		"a first configuration of this session (ensureConfiguredLocked) takes Threads already"
+		fresh := PoolIndex isNil.
 		self ensureConfiguredLocked.
-		threads := anIntegerOrNil ifNil: [ 4 min: (AsyncJobsPrimitives primInfo at: 6) ].
-		AsyncJobsPrimitives primConfigureThreads: threads semaphoreIndex: -1.
-		Mode := AsyncJobsPrimitives primInfo at: 3 ].
+		fresh ifFalse: [
+			AsyncJobsPrimitives
+				primConfigureThreads: (anIntegerOrNil ifNil: [ 4 min: (AsyncJobsPrimitives primInfo at: 6) ])
+				semaphoreIndex: -1.
+			Mode := AsyncJobsPrimitives primInfo at: 3 ] ] ifCurtailed: [
+			"not set: AsyncJobsUnavailable, or the VM refused"
+			Threads := previous ] ].
 	self ensureDispatcher.
 	self kickStepper
 ]
