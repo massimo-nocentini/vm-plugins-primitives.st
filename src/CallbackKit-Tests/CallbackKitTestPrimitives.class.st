@@ -9,7 +9,7 @@ Natively the plugin is external and has the coroutine backend; on WebAssembly it
 - `primDepth: bytes tag: tag op: op`: recurses in C down to about bytes of the operation's stack and calls back `{bytes}` there; answers `{answer. bytes of the stack used. stack size}`;
 - `primSink: n into: values tag: tag every: k bigBytes: b op: op`: writes n new objects into values (a LargePositiveInteger, a BoxedFloat64, a ByteString and an Array, in turn) from the operation's stack, and after every k of them calls back `{i. a ByteArray of b bytes}`, answered with i; answers n;
 - `primWrongThread: tag op: op`: a thread calls back (refused: 3, `CBK_WRONG_THREAD`), then the library calls back `{2}`; answers `{the thread's status. the answer}`;
-- `primCallbackClose:`, `primCallbackInfo`: the kit's two.
+- `primCallbackClose:`, `primCallbackInfo`, `primCallbackResume:answer:`: the kit's three (`CallbackKitOperation>>#run:` resumes with the last).
 "
 Class {
 	#name : 'CallbackKitTestPrimitives',
@@ -92,6 +92,14 @@ CallbackKitTestPrimitives class >> primCallbackInfo [
 
 	<primitive: 'primitiveCallbackInfo' module: 'CallbackKitTestPlugin' error: ec>
 	^ nil
+]
+
+{ #category : 'primitives' }
+CallbackKitTestPrimitives class >> primCallbackResume: op answer: anObject [
+	"The kit's lighter resume: anObject is the answer of op's pending request; answers op at the next request, else what op's primitive answers at its end"
+
+	<primitive: 'primitiveCallbackResume' module: 'CallbackKitTestPlugin' error: ec>
+	^ op failed: ec
 ]
 
 { #category : 'primitives' }

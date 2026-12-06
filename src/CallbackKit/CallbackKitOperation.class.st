@@ -1,7 +1,7 @@
 "
 I am one operation of the callback kit (pharo-vm, `plugins/CallbackKit`, `docs/CallbackKit.md`): a library call that a primitive runs on a C stack of its own, and that may call back into the image (a SQL function, a collation, a regex callout) before it returns.
 
-A callback-capable primitive takes me as its last argument. While a request of the library waits for its answer, the primitive answers me (not a result): `run:` then evaluates the request's block in the calling process, with the request's values, and sends the same primitive again, which gives the answer to the library and runs it on until its next request or its end:
+A callback-capable primitive takes me as its last argument. While a request of the library waits for its answer, the primitive answers me (not a result): `run:` then evaluates the request's block in the calling process, with the request's values, and sends my plugin's `primCallbackResume:answer:` (the kit's lighter resume: two arguments, the destinations of the batch being kept in me), which gives the answer to the library and runs it on until its next request or its end, and then answers as the primitive would have:
 
 	op := CallbackKitOperation primitives: MyPluginPrimitives registry: (CallbackKitRegistry with: [ :x | x * 2 ]).
 	op run: [ MyPluginPrimitives primDoSomething: 42 op: op ]
@@ -10,7 +10,7 @@ The block runs in the caller, between two sends of the primitive: its exception 
 
 My slots are read and written by the plugins by index, in this order (layout version 1, `layoutVersion`; the plugin checks that I have at least 11 slots):
 - `id`: 0 when I am fresh, else the id of my operation in the plugin (a packed SmallInteger; it stays after a close, and names no live operation then);
-- `primitives`: the class whose class side has my plugin's primitives, among them `primCallbackClose:` and `primCallbackInfo` (the kit's two);
+- `primitives`: the class whose class side has my plugin's primitives, among them `primCallbackClose:`, `primCallbackInfo` and `primCallbackResume:answer:` (the kit's three: the last gives a block's answer to the library without the resend of the operation's own primitive, and fails as that primitive would);
 - `buffers`: the destinations of my batch, kept by the plugin (the same objects from one send to the next);
 - `requestTag`, `requestArgs`, `requestSeq`: the pending request: the index of its block in `registry`, its values (an Array), and its number;
 - `answer`, `answerSeq`: the block's answer and the number of the request it answers; the plugin refuses an answer whose number is not the pending request's, so restarting a frame in the debugger answers the right request;
@@ -314,19 +314,24 @@ CallbackKitOperation >> requestTag [
 
 { #category : 'running' }
 CallbackKitOperation >> run: aSendBlock [
-	"Answer the result of the callback-capable primitive that aSendBlock sends with me as its operation, once its library call returned. While a request is pending the primitive answers me: evaluate its block (in this process) and send the primitive again. When this process unwinds before the end (an error handled outside, a non-local return, terminate), close me"
+	"Answer the result of the callback-capable primitive that aSendBlock sends with me as its operation, once its library call returned. While a request is pending the primitive answers me: evaluate its block (in this process) and give its answer to the library with my plugin's primCallbackResume:answer: (the kit's lighter resume, which answers as the primitive would); aSendBlock is sent only to start the call (again when the plugin made me fresh for want of room). When this process unwinds before the end (an error handled outside, a non-local return, terminate), close me"
 
 	| result rooms |
 	id = 0 ifFalse: [ self prepareRun ].
 	session := CurrentSession.
 	rooms := 0.
 	^ [
-	  [ (result := aSendBlock value) == self ] whileTrue: [
+	  result := aSendBlock value.
+	  [ result == self ] whileTrue: [
 		  requestSeq = answerSeq
 			  ifTrue: [ self makeRoom: (rooms := rooms + 1) ]
 			  ifFalse: [
 				  rooms := 0.
-				  self answerPendingRequest ] ].
+				  self answerPendingRequest ].
+		  "a live operation goes on with the kit's lighter resume (the destinations are kept in buffers); one made fresh again (no room for its result) starts afresh with its own primitive"
+		  result := id = 0
+			            ifTrue: [ aSendBlock value ]
+			            ifFalse: [ primitives primCallbackResume: self answer: answer ] ].
 	  answer := nil.
 	  result ] ifCurtailed: [ self close ]
 ]

@@ -171,6 +171,40 @@ CallbackKitTest >> testCallN [
 ]
 
 { #category : 'tests' }
+CallbackKitTest >> testResumeChecksItsOperation [
+	"primCallbackResume:answer: resumes a live operation only: a fresh one (nothing to resume) is refused, so is an answer to a request that is not the pending one, which leaves the operation pending; the right answer then goes on"
+
+	| op error |
+	self requireBackend.
+	op := self operationFor: [ :i | i ].
+	error := [ self prims primCallbackResume: op answer: 1 ] on: CallbackKitError do: [ :e | e ].
+	self assert: error class equals: CallbackKitError.
+	self assert: (error messageText includesSubstring: 'no request').
+	op := self operationFor: [ :i | i ].
+	self assert: (self prims primCallN: 3 tag: 1 op: op) identicalTo: op.
+	op instVarNamed: #answerSeq put: op requestSeq - 1.
+	error := [ self prims primCallbackResume: op answer: 1 ] on: CallbackKitError do: [ :e | e ].
+	self assert: error class equals: CallbackKitError.
+	self deny: op isLive.
+	self assertNoLiveOperation
+]
+
+{ #category : 'tests' }
+CallbackKitTest >> testRunResumesWithTheLighterPrimitive [
+	"run: sends the operation's own primitive once, to start the call, and the kit's primCallbackResume:answer: after each block (SPEC 4.6)"
+
+	| prims op |
+	self requireBackend.
+	prims := CallbackKitTestCountingPrimitives.
+	prims reset.
+	op := operations add: (prims operationFor: [ :i | i * 3 ]).
+	self assert: (op run: [ prims primCallN: 100 tag: 1 op: op ]) equals: 15150.
+	self assert: prims callNSends equals: 1.
+	self assert: prims resumeSends equals: 100.
+	self assertNoLiveOperation
+]
+
+{ #category : 'tests' }
 CallbackKitTest >> testCloseFromAnotherProcess [
 	"The caller held in a block (as by a debugger) while another process closes its operation (as sqlite.st's closeAll at quit): CallbackKitAborted when the caller goes on"
 
