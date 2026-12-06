@@ -424,6 +424,22 @@ AsyncJobsTest >> testWaiterTerminatedAsItRegisters [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testJobOfAnEarlierStartupHandler [
+	"A startup handler that runs before AsyncJobs (a resuming start: the session forgotten) and submits a job resets the session; AsyncJobs startUp: true then must not reset it again: the job belongs to this session and ends, it is not stale"
+
+	| job |
+	self requirePlugin.
+	(self probe: #noop arg: 0) wait.
+	AsyncJobs forgetSession.
+	job := self spin: 200000.
+	AsyncJobs startUp: true.
+	self deny: job state equals: #stale.
+	self assert: job wait equals: { #collected. job finishedValue }.
+	self assert: AsyncJobs dispatcherProcess notNil.
+	self assert: (self probe: #noop arg: 0) wait equals: 0
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testErrorsSession [
 
 	self assert: AsyncJobStale new isFromEarlierSession.
@@ -620,7 +636,7 @@ AsyncJobsTest >> testProgress [
 
 { #category : 'tests' }
 AsyncJobsTest >> testRestartMarksStale [
-	"AsyncJobs startUp: true, as at a resuming start: the jobs of the earlier session are stale, their waiters wake, a new semaphore is registered and a new dispatcher started"
+	"AsyncJobs startUp: true after forgetSession, as at a resuming start: the jobs of the earlier session are stale, their waiters wake, a new semaphore is registered and a new dispatcher started"
 
 	| job oldId oldSemaphore oldDispatcher outcome fresh |
 	self requirePlugin.
@@ -633,6 +649,7 @@ AsyncJobsTest >> testRestartMarksStale [
 	[ outcome := [ job wait ]
 		             on: AsyncJobError
 		             do: [ :error | error ] ] forkAt: Processor activePriority + 1.
+	AsyncJobs forgetSession.
 	AsyncJobs startUp: true.
 	self waitUntil: [ outcome notNil ].
 	self assert: outcome class equals: AsyncJobStale.

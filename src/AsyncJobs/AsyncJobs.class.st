@@ -18,6 +18,7 @@ Class {
 	#superclass : 'Object',
 	#classVars : [
 		'Available',
+		'ConfiguredBefore',
 		'Dispatcher',
 		'Held',
 		'Ids',
@@ -337,13 +338,14 @@ AsyncJobs class >> release: aJob [
 
 { #category : 'private' }
 AsyncJobs class >> resetSession [
-	"Forget the jobs, the semaphore and the processes of an earlier session (the lock is held, or the image is starting); the jobs are marked stale. Answer whether the earlier session had configured the pool"
+	"Forget the jobs, the semaphore and the processes of an earlier session (the lock is held, or the image is starting); the jobs are marked stale. Answer whether the earlier session had configured the pool, which ConfiguredBefore keeps for startUp:"
 
 	| old configured |
 	old := IdentitySet new.
 	Jobs ifNotNil: [ Jobs valuesDo: [ :each | each ifNotNil: [ old add: each ] ] ].
 	Held ifNotNil: [ old addAll: Held ].
 	configured := PoolIndex notNil.
+	ConfiguredBefore := configured.
 	self stopProcesses.
 	PoolSemaphore ifNotNil: [ :semaphore | Smalltalk unregisterExternalObject: semaphore ].
 	PoolSemaphore := PoolIndex := nil.
@@ -356,6 +358,13 @@ AsyncJobs class >> resetSession [
 	SessionOf := Smalltalk session.
 	old do: [ :each | each beStale ].
 	^ configured
+]
+
+{ #category : 'testing' }
+AsyncJobs class >> forgetSession [
+	"Forget the session, as a start of the image does: the next use (or startUp: true) resets it, as at a resuming start. For the tests: the VM keeps the jobs of this session"
+
+	self critical: [ SessionOf := nil ]
 ]
 
 { #category : 'private' }
@@ -374,10 +383,14 @@ AsyncJobs class >> shutDown: quitting [
 
 { #category : 'system startup' }
 AsyncJobs class >> startUp: resuming [
-	"At a resuming start the VM has no trace of the earlier session's jobs: mark them stale (their waiters wake and get AsyncJobStale), and when that session had configured the pool, configure it again with a fresh semaphore and start a fresh dispatcher"
+	"At a resuming start the VM has no trace of the earlier session's jobs: mark them stale (their waiters wake and get AsyncJobStale), and when that session had configured the pool, configure it again with a fresh semaphore and start a fresh dispatcher. The reset happens once per session: a startup handler that ran before me and used the jobs (a submit resets the session, session) already did it, and its jobs belong to this session"
 
+	| restart |
 	resuming ifFalse: [ ^ self ].
-	(self critical: [ self resetSession ]) ifTrue: [
+	restart := self critical: [
+		           SessionOf == Smalltalk session ifFalse: [ self resetSession ].
+		           ConfiguredBefore == true ].
+	restart ifTrue: [
 		[ self ensureDispatcher ]
 			on: AsyncJobError
 			do: [ :error | error return: nil ] ]
