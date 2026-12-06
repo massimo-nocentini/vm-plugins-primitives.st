@@ -73,7 +73,7 @@ CallbackKitOperation class >> layoutVersion [
 
 { #category : 'sessions' }
 CallbackKitOperation class >> newSession [
-	"Start a new session of the operations (CallbackKit class>>#startUp: at a resuming start): the operations of the earlier one are stale, and no primitive is sent with their ids any more"
+	"Start a new session of the operations (CallbackKit class>>#startUp: at a resuming start): the operations of the earlier one are stale: run: signals CallbackKitStale after their pending block, and a primitive sent with one of their ids anyway finds no operation (the plugin's ids carry a nonce drawn at each start) and signals it too"
 
 	CurrentSession := Object new
 ]

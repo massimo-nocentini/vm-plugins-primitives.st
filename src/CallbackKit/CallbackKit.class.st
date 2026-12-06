@@ -10,7 +10,7 @@ Each plugin that uses the kit has the kit's two primitives, which its primitives
 - `infoFor: aPrimitivesClass`: `primCallbackInfo` as a Dictionary (#backend #live #maxLive #callbacks #aborts #stacks #layoutVersion #switch), or nil;
 - `liveOperationsFor: aPrimitivesClass`: the number of live operations of the plugin.
 
-I am a system class of the SessionManager: at a resuming start (`startUp: true`) the plugins hold no operation of the earlier session, so I start a new session of the operations (`CallbackKitOperation class>>#newSession`): an operation whose caller was saved in a block signals `CallbackKitStale` when the block returns, and no primitive is sent with its id. I also forget the backends. Nothing is done at quit: the plugins' Smalltalk sides close their own live operations (sqlite.st's `closeAll`).
+I am a system class of the SessionManager: at a resuming start (`startUp: true`) the plugins hold no operation of the earlier session, so I start a new session of the operations (`CallbackKitOperation class>>#newSession`): an operation whose caller was saved in a block signals `CallbackKitStale` when the block returns (it is checked after the block; a resend that slips past that check, sent right at the restart, finds no operation with its id in the plugin, whose ids carry a nonce drawn at each start, and signals `CallbackKitStale` as well). I also forget the backends. Nothing is done at quit: the plugins' Smalltalk sides close their own live operations (sqlite.st's `closeAll`).
 "
 Class {
 	#name : 'CallbackKit',
