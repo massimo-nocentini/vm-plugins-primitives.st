@@ -115,12 +115,14 @@ AsyncJobs class >> dispatcherEnded: aProcess [
 
 { #category : 'private' }
 AsyncJobs class >> drainInto: anArray [
-	"Deliver every record of the completion ring, then sweep Delivered when garbage collections ran since the last sweep"
+	"Deliver every record of the completion ring, then sweep Delivered when garbage collections ran since the last sweep. In slice mode, wake the stepper after records came: the end of a job of a lane makes the next job of that lane runnable (laneAdvance), with no submit to wake the stepper, which may sleep since a slice that found nothing to run (a worker ran the first job when threads: 0 was set)"
 
-	| n |
+	| n delivered |
+	delivered := false.
 	[
 	n := AsyncJobsPrimitives primNextFinishedInto: anArray.
 	n > 0 ] whileTrue: [
+		delivered := true.
 		1 to: n do: [ :index |
 			"an error in the delivery of one record (a bug) must not cost the records after it, nor stop the dispatcher in a debugger"
 			[
@@ -130,6 +132,7 @@ AsyncJobs class >> drainInto: anArray [
 				value: (anArray at: 3 * index) ]
 				on: Error
 				do: [ :error | error return: nil ] ] ].
+	(delivered and: [ Mode = 2 ]) ifTrue: [ self kickStepper ].
 	(Delivered isNil or: [ Delivered isEmpty ]) ifFalse: [
 		[ self sweepDeliveredIfCollected ]
 			on: Error
