@@ -5,7 +5,7 @@ Pharo's method binds the names of the structures that differ between versions of
 
 `structuresOf:` compares the version of the loaded libgit2 with the one the layouts were computed for, my class variable `StructuresVersion` (nil in an image that has not started with my package yet, which then computes them once), and when they differ computes the layout of every LGit structure again (`LGitExternalStructure resetAllStructures`, the nested structures first; about 14 ms on Cog), then remembers the version. An unchanged version computes nothing. Pharo 13's `initializeStructures` also resets the methods of the FFI (`FFIMethodRegistry resetAll`) when the version differs from its class variable `LastLibgitVersion`: in Pharo 13, `structuresOf:` does that too, with that variable.
 
-My `initialize`, at the load of my package, sends `initializeStructures` at once when the VM has libgit2: an image that runs under another libgit2 than the one its layouts were computed for is right without a restart. Pharo 12 binds libgit2 another way (it has no `initializeStructures` and no `LGitCloneOptions`): my package is loaded in Pharo 13 to 15 only.
+My `initialize`, at the load of my package, sends `initializeStructures` at once when the VM has libgit2 (`layoutsOf:`): an image that runs under another libgit2 than the one its layouts were computed for is right without a restart. An error there leaves the layouts to the next start and is logged (`Smalltalk logError:inContext:`: the standard error and PharoDebug.log), not dropped. Pharo 12 binds libgit2 another way (it has no `initializeStructures` and no `LGitCloneOptions`): my package is loaded in Pharo 13 to 15 only.
 
 Unloading my package removes `LGitLibrary>>#initializeStructures` (Monticello does not put back the method an extension replaced): `initializeLibGit2` then fails at every start, and Iceberg has no libgit2. See the README.
 "
@@ -21,15 +21,25 @@ Class {
 
 { #category : 'class initialization' }
 VMPrimitiveLibGitOverrides class >> initialize [
-	"At the load of my package: the layouts of the libgit2 that is loaded, when the VM has one (on a VM without libgit2 nothing, and the first start on a VM with it computes them). An error leaves them to the next start"
+	"At the load of my package: the layouts of the libgit2 that is loaded, when the VM has one (on a VM without libgit2 nothing, and the first start on a VM with it computes them); layoutsOf: logs an error and leaves them to the next start"
 
-	(Smalltalk globals at: #LGitLibrary ifAbsent: [ nil ]) ifNotNil: [ :class |
-		| library |
-		library := class uniqueInstance.
-		library isAvailable ifTrue: [
-			[ library initializeStructures ]
-				on: Error
-				do: [ :error | error return: nil ] ] ]
+	(Smalltalk globals at: #LGitLibrary ifAbsent: [ nil ]) ifNotNil: [ :class | self layoutsOf: class uniqueInstance ]
+]
+
+{ #category : 'layouts' }
+VMPrimitiveLibGitOverrides class >> layoutsOf: aLGitLibrary [
+	"Send aLGitLibrary initializeStructures when the VM has its libgit2 (initialize, at the load of my package): true when it ran, false without libgit2 or when it failed. An error leaves the layouts to the next start of the image, which sends initializeStructures again (LGitLibrary class>>#startUp:, initializeLibGit2), and is logged, not dropped: Smalltalk logError:inContext: writes it with its stack to the standard error and to the log file (PharoDebug.log, Smalltalk logFileName); the load goes on"
+
+	aLGitLibrary isAvailable ifFalse: [ ^ false ].
+	^ [
+	  aLGitLibrary initializeStructures.
+	  true ]
+		  on: Error
+		  do: [ :error |
+			  Smalltalk
+				  logError: 'VMPrimitiveLibGitOverrides: the layouts of the LGit structures are left to the next start of the image: ' , error description
+				  inContext: error signalerContext.
+			  error return: false ]
 ]
 
 { #category : 'layouts' }

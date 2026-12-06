@@ -117,6 +117,26 @@ VMPrimitiveOverridesLibGitTest >> testAVersionChangeComputesTheLayoutsAgain [
 ]
 
 { #category : 'tests' }
+VMPrimitiveOverridesLibGitTest >> testAFailureAtTheLoadIsLogged [
+	"VMPrimitiveLibGitOverrides class>>#layoutsOf: (what its initialize sends at the load of the package) logs an error of initializeStructures to the log file (Smalltalk logError:inContext:) and answers false, rather than dropping it; it does nothing without libgit2"
+
+	| saved log |
+	(Smalltalk globals includesKey: #VMPrimitiveLibGitOverrides) ifFalse: [
+		^ self skip: 'no VM-Plugins-Primitives-Overrides-LibGit (Pharo 12)' ].
+	saved := Smalltalk logFileName.
+	log := FileLocator imageDirectory / ('vmp-libgit-log-' , Time millisecondClockValue printString , '.log').
+	[
+	Smalltalk logFileName: log basename.
+	self deny: (self overrides layoutsOf: (VMPrimitiveOverridesLibGitFailure available: false)).
+	self deny: log exists.
+	self deny: (self overrides layoutsOf: (VMPrimitiveOverridesLibGitFailure available: true)).
+	self assert: log exists.
+	self assert: (log contents includesSubstring: 'the layouts of the LGit structures are left to the next start of the image: Error: the layouts failed (VMPrimitiveOverridesLibGitFailure)') ] ensure: [
+		Smalltalk logFileName: saved.
+		log ensureDelete ]
+]
+
+{ #category : 'tests' }
 VMPrimitiveOverridesLibGitTest >> testAnImageWithoutAVersionComputesTheLayoutsOnce [
 	"No version recorded (an image saved before the package, or loaded on a VM without libgit2): the next initializeStructures computes the layouts, the one after it nothing"
 
