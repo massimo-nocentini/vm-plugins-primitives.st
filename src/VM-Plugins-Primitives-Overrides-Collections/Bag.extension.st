@@ -11,10 +11,9 @@ Bag >> collect: aBlock [
 			self do: [ :each | answer add: (aBlock value: each) ].
 			^ answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Bag
+			(((newCollection := self class) == Bag
 					 ifTrue: [ contents class == Dictionary ]
-					 ifFalse: [ newCollection == IdentityBag and: [ contents class == IdentityDictionary ] ] ])
+					 ifFalse: [ newCollection == IdentityBag and: [ contents class == IdentityDictionary ] ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedCollect: aBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.
@@ -33,10 +32,9 @@ Bag >> select: aBlock [
 			self do: [ :each | (aBlock value: each) ifTrue: [ answer add: each ] ].
 			^ answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Bag
+			(((newCollection := self class) == Bag
 					 ifTrue: [ contents class == Dictionary ]
-					 ifFalse: [ newCollection == IdentityBag and: [ contents class == IdentityDictionary ] ] ])
+					 ifFalse: [ newCollection == IdentityBag and: [ contents class == IdentityDictionary ] ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedSelect: aBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.

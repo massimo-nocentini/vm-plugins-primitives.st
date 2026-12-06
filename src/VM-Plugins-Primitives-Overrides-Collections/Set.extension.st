@@ -11,8 +11,7 @@ Set >> reject: rejectBlock thenCollect: collectBlock [
 			self do: [ :e | (rejectBlock value: e) ifFalse: [ answer add: (collectBlock value: e) ] ].
 			^ answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Set or: [ newCollection == IdentitySet ] ])
+			(((newCollection := self class) == Set or: [ newCollection == IdentitySet ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedReject: rejectBlock thenCollect: collectBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.
@@ -31,8 +30,7 @@ Set >> select: aBlock [
 			self do: [ :each | (aBlock value: each) ifTrue: [ answer add: each ] ].
 			^ answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Set or: [ newCollection == IdentitySet ] ])
+			(((newCollection := self class) == Set or: [ newCollection == IdentitySet ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedSelect: aBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.
@@ -51,8 +49,7 @@ Set >> select: selectBlock thenCollect: collectBlock [
 			self do: [ :e | (selectBlock value: e) ifTrue: [ answer add: (collectBlock value: e) ] ].
 			^ answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Set or: [ newCollection == IdentitySet ] ])
+			(((newCollection := self class) == Set or: [ newCollection == IdentitySet ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedSelect: selectBlock thenCollect: collectBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.

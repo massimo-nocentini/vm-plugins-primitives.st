@@ -17,8 +17,7 @@ Dictionary >> associationsSelect: aBlock [
 				(aBlock value: each) ifTrue: [answer add: each]].
 			^answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ])
+			(((newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedAssociationsSelect: aBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.
@@ -45,8 +44,7 @@ Dictionary >> collect: aBlock [
 			].
 			^answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ])
+			(((newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedCollect: aBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.
@@ -113,8 +111,7 @@ Dictionary >> select: aBlock [
 				(aBlock value: each value) ifTrue: [ answer add: each copy ] ].
 			^ answer ]
 		ifFalse: [
-			(VMPrimitiveCollectionOverridesActive == true and: [
-				 (newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ] ])
+			(((newCollection := self class) == Dictionary or: [ newCollection == IdentityDictionary ]) and: [ VMPrimitiveCollectionOverridesActive == true ])
 				ifTrue: [ ^ self presizedSelect: aBlock ]
 				ifFalse: [
 					newCollection := self copyEmpty.

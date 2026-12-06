@@ -648,7 +648,7 @@ VMPrimitiveOverridesCollectionTest >> testLoadDoits [
 
 { #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testParkedEnumerationsSurviveTheUnload [
-	"An enumeration parked in an override's loop (its block waits) while VM-Plugins-Primitives-Overrides-Collections-Support is unloaded (VMPrimitiveCollectionOverrides class>>#unload, the extension methods of the package removed) goes on to Pharo's answer: what it sends after the wait is on the class side of VMPrimitiveCollectionOverrides, whose obsolete class keeps it (Dictionary>>#select:thenCollect: and #reject:thenCollect: at their 64th key, Bag>>#select: and #collect:, Set>>#select:thenCollect:)"
+	"An enumeration parked in an override's loop (its block waits) while VM-Plugins-Primitives-Overrides-Collections-Support is unloaded (VMPrimitiveCollectionOverrides class>>#unload, the extension methods of the package removed) goes on to Pharo's answer: what it sends after the wait is on the class side of VMPrimitiveCollectionOverrides, whose obsolete class keeps it (Dictionary>>#select:thenCollect: and #reject:thenCollect: at their 73rd key put, Bag>>#select: and #collect:, Set>>#select:thenCollect:)"
 
 	| support methods dictionary set bag blocks |
 	support := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Collections-Support'.
