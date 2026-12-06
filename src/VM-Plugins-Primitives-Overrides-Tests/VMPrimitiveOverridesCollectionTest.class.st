@@ -548,16 +548,26 @@ VMPrimitiveOverridesCollectionTest >> testClusteringOfCollectedValues [
 
 { #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testBagsOfOtherContents [
-	"A Bag given other contents than a Dictionary (setContents:, an OrderedDictionary or a SmallDictionary, which have no Array) runs Pharo's collect: and select:, with the switch on as off"
+	"A Bag given other contents than its class's (setContents:: an OrderedDictionary or a SmallDictionary, which have no Array; an IdentityDictionary in a Bag, whose equal keys the answer's Dictionary merges; a Dictionary in an IdentityBag) runs Pharo's collect: and select:, with the switch on as off: the same answers, as large as Pharo's"
 
-	{ OrderedDictionary. SmallDictionary } do: [ :contentsClass |
+	| equal |
+	{ Bag -> OrderedDictionary. Bag -> SmallDictionary. Bag -> IdentityDictionary. IdentityBag -> Dictionary } do: [ :classes |
 		| bag |
-		bag := Bag new setContents: contentsClass new.
+		bag := classes key new setContents: classes value new.
 		1 to: 40 do: [ :i | bag add: i withOccurrences: i \\ 3 + 1 ].
 		#( true false ) do: [ :on |
 			VMPrimitiveCollectionOverrides active: on during: [
 				self assert: (bag collect: [ :x | x \\ 7 ]) equals: (self pharo: [ bag collect: [ :x | x \\ 7 ] ]).
-				self assert: (bag select: [ :x | x odd ]) equals: (self pharo: [ bag select: [ :x | x odd ] ]) ] ] ]
+				self assert: (bag select: [ :x | x odd ]) equals: (self pharo: [ bag select: [ :x | x odd ] ]) ] ] ].
+	"200 equal ByteStrings, not identical, in a Bag of IdentityDictionary contents: 200 keys, which the answer's contents merge into 1"
+	equal := Bag new setContents: IdentityDictionary new.
+	200 timesRepeat: [ equal add: 'a' copy ].
+	{ [ equal select: [ :x | true ] ]. [ equal collect: [ :x | x ] ] } do: [ :block |
+		| expected actual |
+		expected := self pharo: block.
+		actual := self ours: block.
+		self assert: actual equals: expected.
+		self assert: (self snapshotOf: actual) second equals: (self snapshotOf: expected) second ]
 ]
 
 { #category : 'tests' }
@@ -591,18 +601,19 @@ VMPrimitiveOverridesCollectionTest >> testDifferential [
 VMPrimitiveOverridesCollectionTest >> testErrors [
 	"A block that fails: the same error, after the same calls, both ways"
 
-	(self simpleReceivers: 50) do: [ :receiver |
+	"50 elements: the failure among the first 64 selected; 200: past them (the selections gather the elements past the 64th)"
+	#( 50 200 ) do: [ :n | (self simpleReceivers: n) do: [ :receiver |
 		(receiver isDictionary
 			 ifTrue: [ self dictionaryOperations ]
 			 ifFalse: [ self setOperations ]) do: [ :operation |
 			| failing expected actual |
 			failing := [ :v |
-			           (v isInteger and: [ v > 20 ]) ifTrue: [ ZeroDivide new signal: 'at ' , v printString ].
+			           (v isInteger and: [ v > (n * 3 // 4) ]) ifTrue: [ ZeroDivide new signal: 'at ' , v printString ].
 			           true ].
 			expected := self pharo: [ self run: operation on: receiver choice: failing ].
 			actual := self ours: [ self run: operation on: receiver choice: failing ].
 			operation key == #collect: ifFalse: [ self assert: expected first first identicalTo: #error ].
-			self assertRun: actual equals: expected for: operation receiver: receiver ] ]
+			self assertRun: actual equals: expected for: operation receiver: receiver ] ] ]
 ]
 
 { #category : 'tests' }
@@ -629,7 +640,7 @@ VMPrimitiveOverridesCollectionTest >> testLoadDoits [
 VMPrimitiveOverridesCollectionTest >> testNonBoolean [
 	"A selection block that answers what is not a Boolean: the same error both ways (reject: compares the answer with false, and collect: has no selection)"
 
-	(self simpleReceivers: 20) do: [ :receiver |
+	#( 20 200 ) do: [ :n | (self simpleReceivers: n) do: [ :receiver |
 		(receiver isDictionary
 			 ifTrue: [ self dictionaryOperations ]
 			 ifFalse: [ self setOperations ]) do: [ :operation |
@@ -638,7 +649,7 @@ VMPrimitiveOverridesCollectionTest >> testNonBoolean [
 			actual := self ours: [ self run: operation on: receiver choice: [ :v | nil ] ].
 			(#( #collect: #reject: ) includes: operation key) ifFalse: [
 				self assert: actual first first identicalTo: #error ].
-			self assertRun: actual equals: expected for: operation receiver: receiver ] ]
+			self assertRun: actual equals: expected for: operation receiver: receiver ] ] ]
 ]
 
 { #category : 'tests' }
@@ -676,9 +687,9 @@ VMPrimitiveOverridesCollectionTest >> testPackages [
 
 { #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testReceiverChanged [
-	"Blocks that add elements to the receiver while it is enumerated: the same answers, logs and receivers both ways, and answers that find every element they hold (the buffers and the presized answers grow past the receiver's first size)"
+	"Blocks that add elements to the receiver while it is enumerated: the same answers, logs and receivers both ways, answers that find every element they hold (the buffers and the presized answers grow past the receiver's first size) and as large as Pharo's (200: past the 64th selected element, where Set>>#select: may gather an element twice once its block grew it)"
 
-	#( 1 5 40 ) do: [ :n |
+	#( 1 5 40 200 ) do: [ :n |
 		{
 			(Dictionary -> [ :d | d at: d size + 1000 put: d size ]).
 			(IdentityDictionary -> [ :d | d at: d size + 1000 put: d size ]).
@@ -711,7 +722,72 @@ VMPrimitiveOverridesCollectionTest >> testReceiverChanged [
 				expected := self pharo: run.
 				actual := self ours: run.
 				self assertRun: actual first equals: expected first for: operation receiver: nil.
-				self assert: actual second equals: expected second ] ] ]
+				self assert: actual second equals: expected second.
+				expected first first isCollection ifTrue: [
+					self assert: (self snapshotOf: actual first first) second equals: (self snapshotOf: expected first first) second ] ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testReceiverGrownBySelect [
+	"Set>>#select: whose block adds 100 elements to the receiver (250 elements) at its 135th evaluation, so that its array is replaced: the loop, as Set>>#do:, goes on in the new array from where it was and gathers some elements twice. The answer is Pharo's and as large (211 slots: it is filled as Pharo's code fills it, not grown for the gathered count first, which gave 463); with 2,000 elements added, the same"
+
+	#( 100 2000 ) do: [ :added |
+		| run expected actual |
+		run := [
+		       | s evaluations |
+		       s := (1 to: 250) asSet.
+		       evaluations := 0.
+		       s select: [ :x |
+			       (evaluations := evaluations + 1) = 135 ifTrue: [ 1001 to: 1000 + added do: [ :k | s add: k ] ].
+			       x <= 250 ] ].
+		expected := self pharo: run.
+		actual := self ours: run.
+		self assert: actual equals: expected.
+		self assert: actual capacity equals: expected capacity ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testSelectionsPast64Elements [
+	"What the class comment of VMPrimitiveCollectionOverrides says of the selections past their 64th element, which send hash and = to the elements they gathered after every block has run: an error of hash of the 70th element selected comes after the block ran for all 200 elements (Pharo's code: after 70), the same error; a block that returns non-locally at its 80th evaluation leaves the method there, both ways; and Dictionary>>#collect: grows its answer for the receiver's size before the block runs. The answers are Pharo's otherwise"
+
+	| probe receiver evaluations failing answers |
+	probe := [ :i :block | VMPrimitiveOverridesHashProbe id: i onHash: block ].
+	receiver := Set new.
+	failing := OrderedCollection new.
+	1 to: 200 do: [ :i | receiver add: (probe value: i value: [ :each | (failing includes: each) ifTrue: [ ZeroDivide new signal: 'hash' ] ]) ].
+	answers := #( false true ) collect: [ :on |
+		           | count |
+		           evaluations := 0.
+		           count := 0.
+		           failing removeAll.
+		           VMPrimitiveCollectionOverrides active: on during: [
+			           [ receiver select: [ :each |
+				             evaluations := evaluations + 1.
+				             (count := count + 1) = 70 ifTrue: [ failing add: each ].
+				             true ]. #answered ]
+				           on: ZeroDivide
+				           do: [ :error | error return: error class -> evaluations ] ] ].
+	self assert: answers first equals: ZeroDivide -> 70.
+	self assert: answers second equals: ZeroDivide -> 200.
+	failing removeAll.
+	answers := #( false true ) collect: [ :on |
+		           evaluations := 0.
+		           VMPrimitiveCollectionOverrides active: on during: [
+			           [ :exit | receiver select: [ :each | (evaluations := evaluations + 1) = 80 ifTrue: [ exit value ]. true ] ] valueWithExit ].
+		           evaluations ].
+	self assert: answers equals: #( 80 80 ).
+	"Dictionary>>#collect: whose block removes every other key: one key in the answer, both ways; the answer of the overrides was grown for 1,000"
+	answers := #( false true ) collect: [ :on |
+		           | d |
+		           d := Dictionary new.
+		           1 to: 1000 do: [ :i | d at: i put: i ].
+		           VMPrimitiveCollectionOverrides active: on during: [
+			           d collect: [ :v |
+				           (d keys copyWithout: v) do: [ :k | d removeKey: k ifAbsent: [  ] ].
+				           v ] ] ].
+	self assert: answers first equals: answers second.
+	self assert: answers first capacity equals: 5.
+	self assert: answers second capacity equals: (self pharosCapacityFor: 1000 from: 5)
 ]
 
 { #category : 'tests' }

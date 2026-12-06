@@ -6,7 +6,6 @@ Dictionary >> presizedAssociationsSelect: aBlock [
 
 	| newCollection slots direct full chunk fill |
 	newCollection := self copyEmpty.
-	tally = 0 ifTrue: [ ^ newCollection ].
 	slots := array.
 	direct := 0.
 	1 to: slots size do: [ :index |
@@ -32,7 +31,6 @@ Dictionary >> presizedCollect: aBlock [
 
 	| newCollection slots |
 	newCollection := self copyEmpty.
-	tally = 0 ifTrue: [ ^ newCollection ].
 	VMPrimitiveCollectionOverrides presize: newCollection toHold: tally.
 	slots := array.
 	1 to: slots size do: [ :index |
@@ -65,7 +63,6 @@ Dictionary >> presizedSelect: aBlock [
 
 	| newCollection slots direct full chunk fill |
 	newCollection := self copyEmpty.
-	tally = 0 ifTrue: [ ^ newCollection ].
 	slots := array.
 	direct := 0.
 	1 to: slots size do: [ :index |
