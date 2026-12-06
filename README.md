@@ -350,7 +350,7 @@ job wait.							"AsyncJobCancelled"
 - **Unload**: `Smalltalk vm unloadModule: 'AsyncJobsPlugin'` cancels its jobs (value -4); their waiters get `AsyncJobCancelled`, their ids are not found any more.
 - **Save and restart**: `AsyncJobs` is a system class of the SessionManager. A save while jobs run needs nothing (their inputs and outputs are C memory). At a resuming start the jobs of the earlier session are stale: their waiters wake and get `AsyncJobStale` (`isFromEarlierSession` true), a new pool semaphore is registered and a new dispatcher started; no id of an earlier session is ever passed to the VM.
 
-`AsyncJobs-Tests` runs on the probe jobs of the plugin (noop, spin, sleep, fail) and skips without it, but for the unavailable case. The real save and restart are checked by pharo-vm's `tests/async/restart.st`, run twice on a copy of an image.
+`AsyncJobs-Tests` runs on the probe jobs of the plugin (noop, spin, sleep, fail) and skips without it, but for the unavailable case. On WebAssembly (pharo-vm's wasm lane 89 runs them on the node and web VMs) the sleep probe is refused (the VM has no thread to block), and `vm_resume` runs every runnable job in turn, so that no job waits queued behind another as it does natively with `threads: 1`. The real save and restart are checked by pharo-vm's `tests/async/restart.st`, run twice on a copy of an image.
 
 ## Notes on the UtilsPlugin
 
