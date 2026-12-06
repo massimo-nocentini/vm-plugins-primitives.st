@@ -15,7 +15,7 @@ Metacello new
 	load
 ```
 
-The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, the groups of the overrides, `Overrides` and `OverridesTests`, and those of the asynchronous jobs, `Services` (`VM-Plugins-Services`), `Async` (`AsyncJobs`, which requires `VM-Plugins-Services`) and `AsyncTests` (`AsyncJobs-Tests`), are in no other group: they load only when named. The callback kit's groups, `Callbacks` (`CallbackKit`) and `CallbacksTests` (`CallbackKit-Tests`), are in no other group either. (Metacello refuses a group with the name of a package: the group of the package `AsyncJobs` is `Async`, that of `CallbackKit` is `Callbacks`.)
+The groups are `Core` (the package `VM-Plugins-Primitives`), `Tests` (`VM-Plugins-Primitives-Tests`) and `default` (both). The CairoPlugin's groups, `Cairo`, `CairoTests` and `CairoBenchmarks`, the groups of the overrides, `Overrides` and `OverridesTests`, and those of the asynchronous jobs, `Services` (`VM-Plugins-Services`), `Async` (`AsyncJobs`, which requires `VM-Plugins-Services`) and `AsyncTests` (`AsyncJobs-Tests`), are in no other group: they load only when named. The callback kit's groups, `Callbacks` (`CallbackKit`), `CallbacksTests` (`CallbackKit-Tests`) and `CallbacksBenchmarks` (`CallbackKit-Benchmarks`), are in no other group either. (Metacello refuses a group with the name of a package: the group of the package `AsyncJobs` is `Async`, that of `CallbackKit` is `Callbacks`.)
 
 The plugin is built by [massimo-nocentini/pharo-vm](https://github.com/massimo-nocentini/pharo-vm), in `plugins/UtilsPlugin`, where this repository is the submodule `plugins/UtilsPlugin/vm-plugins-primitives.st`. Its `docs/UtilsPlugin.md` is the contract: the semantics, the primitives, the tests and the speed.
 
@@ -383,7 +383,7 @@ CallbackKit infoFor: CallbackKitTestPrimitives.	"a Dictionary: #backend #live #m
 - **Save and restart**: `CallbackKit` is a system class of the SessionManager. An image saved while a process was in a block goes on in that block after the restart, but the operation's C stack is gone: when the block returns, `CallbackKitStale` (`isFromEarlierSession` true) is signalled in the caller, and no primitive is ever sent with an id of the earlier session.
 - **`CallbackKitRegistry`** holds the blocks by index (the plugins keep only the indices); one per library handle (a SQLite connection, a PCRE2 match context).
 
-`CallbackKit-Tests` runs over the `CallbackKitTestPlugin` of the VM and skips without a backend, but for the unavailable cases. The real save and restart are checked by pharo-vm's `tests/callbackkit/restart.st`, run twice on a copy of an image.
+`CallbackKit-Tests` runs over the `CallbackKitTestPlugin` of the VM and skips without a backend, but for the unavailable cases. `CallbackKitBenchmark run` (group `CallbacksBenchmarks`) prints the cost of a callback (M1 of gate G-C: 1,000,000 callbacks of `[ :i | i ]` in one operation, best of 5) and of an operation of one callback; sqlite.st's `SQLiteCallbackBenchmark` measures SQLite's functions, collations and aggregates. The real save and restart are checked by pharo-vm's `tests/callbackkit/restart.st`, run twice on a copy of an image.
 
 ## Notes on the UtilsPlugin
 
