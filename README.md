@@ -355,7 +355,7 @@ job wait.							"AsyncJobCancelled"
 
 ## CallbackKit
 
-The image's half of the callback kit (pharo-vm: `plugins/CallbackKit`, `docs/CallbackKit.md`). A callback-capable primitive runs its library call on a C stack of its own; when the library calls back (a SQL function or collation, a regex callout), the primitive answers the operation object instead of a result, the calling process evaluates the request's block, and the image sends the same primitive again, which gives the answer to the library. The block therefore runs **in the caller**: its exception handlers, its debugger, its Mutexes and its `terminate` are the caller's, as in a `collect:`. The `Callbacks` group of sqlite.st (functions, aggregates, collations, the authorizer, the progress block) and the `Callouts` group of pcre2.st build on it.
+The image's half of the callback kit (pharo-vm: `plugins/CallbackKit`, `docs/CallbackKit.md`). A callback-capable primitive runs its library call on a C stack of its own; when the library calls back (a SQL function or collation, a regex callout), the primitive answers the operation object instead of a result, the calling process evaluates the request's block, and the image gives the answer to the library with the plugin's `primCallbackResume:answer:` (the kit's lighter resume: two arguments, the destinations of the call being kept in the operation; the primitive itself is sent once, to start the call). The block therefore runs **in the caller**: its exception handlers, its debugger, its Mutexes and its `terminate` are the caller's, as in a `collect:`. The `Callbacks` group of sqlite.st (functions, aggregates, collations, the authorizer, the progress block) and the `Callouts` group of pcre2.st build on it.
 
 ```smalltalk
 Metacello new
