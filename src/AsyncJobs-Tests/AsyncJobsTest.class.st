@@ -498,7 +498,7 @@ AsyncJobsTest >> testInfo [
 	self assert: (#( #threads #slices #wasm ) includes: (info at: #mode)).
 	self assert: (info at: #threads) equals: AsyncJobs threads.
 	self assert: (info at: #semaphore) > 0.
-	#( #maxThreads #cpus #queued #running #finished #submitted #completed #ringHighWater #jobs #ids #held )
+	#( #maxThreads #cpus #queued #running #finished #submitted #completed #ringHighWater #jobs #ids #delivered #held )
 		do: [ :each | self assert: (info at: each) >= 0 ]
 ]
 
@@ -572,40 +572,45 @@ AsyncJobsTest >> testOrphanDiscarded [
 
 { #category : 'tests' }
 AsyncJobsTest >> testDeliveredOrphanDiscarded [
-	"A job whose owner collects, delivered done and then dropped without result or discard (only polled with waitTimeout:), is discarded when the image collects it: its finalizer frees the C side"
+	"A job whose owner collects, delivered done and then dropped without result or discard (only polled with waitTimeout:), is discarded by the dispatcher once the image collected it: after garbage collections, at a later drain (here the end of a noop probe)"
 
 	| before |
 	self requirePlugin.
 	self idle.
 	before := AsyncJobs info.
 	1 to: 20 do: [ :i | self assert: ((owner probe: 0 arg: 0) waitTimeout: 5000) ].
+	self assert: (AsyncJobs info at: #delivered) equals: 20.
 	self waitUntil: [
 		Smalltalk garbageCollect.
+		(AsyncJobs probe: #noop arg: 0) wait.
 		(AsyncJobs info at: #finished) = 0 ].
+	self assert: (AsyncJobs info at: #delivered) equals: 0.
+	self assert: (AsyncJobs info at: #jobs) equals: 0.
 	self assert: (AsyncJobs info at: #completed) - (before at: #completed) >= 20.
 	self assert: owner collections equals: 0
 ]
 
 { #category : 'tests' }
-AsyncJobsTest >> testCollectedJobDisarmsItsFinalizer [
-	"A job whose result was collected, or that was discarded, disarms its finalizer: the finalizer, run after its C side was freed, discards nothing (the VM's counters do not move, and no id of a later job could be hit)"
+AsyncJobsTest >> testDeliveredJobsUseNoFinalizationRegistry [
+	"SPEC DA-11: no FinalizationRegistry. A done job whose result is to collect waits in Delivered (its id under its key) until it is collected, discarded or dropped; collecting or discarding it takes it out at once, and the VM keeps nothing"
 
-	| job finalizer |
+	| registry kept job |
 	self requirePlugin.
 	self idle.
+	registry := FinalizationRegistry default size.
+	kept := (1 to: 50) collect: [ :i | owner probe: 0 arg: 0 ].
+	kept do: [ :each | self assert: (each waitTimeout: 5000) ].
+	self assert: FinalizationRegistry default size equals: registry.
+	self assert: (AsyncJobs info at: #delivered) equals: 50.
+	kept do: [ :each | self assert: each result equals: { #collected. 0 } ].
+	self assert: (AsyncJobs info at: #delivered) equals: 0.
 	job := owner probe: 0 arg: 0.
 	self assert: (job waitTimeout: 5000).
-	finalizer := job instVarNamed: #backstop.
-	self assert: finalizer id equals: job id.
-	self assert: job result equals: { #collected. 0 }.
-	self assert: finalizer id isNil.
-	job := owner probe: 0 arg: 0.
-	self assert: (job waitTimeout: 5000).
-	finalizer := job instVarNamed: #backstop.
+	self assert: (AsyncJobs info at: #delivered) equals: 1.
 	job discard.
-	self assert: finalizer id isNil.
-	finalizer finalize.
-	self assert: (AsyncJobs info at: #finished) equals: 0
+	self assert: (AsyncJobs info at: #delivered) equals: 0.
+	self assert: (AsyncJobs info at: #finished) equals: 0.
+	self assert: (AsyncJobs info at: #jobs) equals: 0
 ]
 
 { #category : 'tests' }

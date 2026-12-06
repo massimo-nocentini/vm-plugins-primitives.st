@@ -11,7 +11,7 @@ I am one asynchronous job of the VM's pool (see `AsyncJobs`). An owner (the Smal
 - While a process waits for me (`wait`, `result`, `waitTimeout:`) I am held too, so that a forked process that waits, which nothing else references, is not collected with me before my end.
 - `discard`: cancels me if I run, and frees my C side now; my waiters then get `AsyncJobCancelled`.
 
-A job of an owner that collects, delivered done and then dropped without `result` or `discard`, is discarded when the image collects it (`AsyncJobFinalizer`, registered at the delivery).
+A job of an owner that collects, delivered done and then dropped without `result` or `discard`, is discarded by the dispatcher once the image collected it (`AsyncJobs class>>#sweepDelivered`, after garbage collections; no `FinalizationRegistry`).
 
 `finishedValue` is the value of my record: the progress of a done job, the code of a failed one. `printOn:` never asks the VM.
 "
@@ -32,8 +32,7 @@ Class {
 		'collectLock',
 		'discarded',
 		'handlers',
-		'waiters',
-		'backstop'
+		'waiters'
 	],
 	#category : 'AsyncJobs',
 	#package : 'AsyncJobs'
@@ -97,6 +96,8 @@ AsyncJob >> collectedResult [
 					    signal: 'the job was discarded before its result was collected' ].
 			  result := owner collectAsyncJob: self.
 			  collected := true.
+			  "only a job whose owner collects waits in Delivered"
+			  collects ifTrue: [ AsyncJobs collected: self ].
 			  self discardFinished ].
 		  result ]
 ]
@@ -109,7 +110,6 @@ AsyncJob >> discard [
 	discarded ifTrue: [ ^ self ].
 	AsyncJobs forget: self.
 	discarded := true.
-	self removeBackstop.
 	(id notNil and: [ state ~~ #stale ]) ifTrue: [ AsyncJobsPrimitives primDiscard: id ].
 	self isFinishedState ifFalse: [ self finishedWith: 4 value: 0 ]
 ]
@@ -130,7 +130,6 @@ AsyncJob >> discardFinished [
 
 	discarded ifTrue: [ ^ self ].
 	discarded := true.
-	self removeBackstop.
 	(id notNil and: [ session == AsyncJobs session ]) ifTrue: [ AsyncJobsPrimitives primDiscard: id ]
 ]
 
@@ -274,24 +273,6 @@ AsyncJob >> result [
 	^ AsyncJobStale new
 		  job: self;
 		  signal: 'the job was submitted in an earlier session of the image'
-]
-
-{ #category : 'private' }
-AsyncJob >> registerBackstop [
-	"I was delivered done and my C side keeps my result until it is collected: register the finalizer that discards it if the image collects me first (sent by AsyncJobs once my id and my end are both known)"
-
-	(collects and: [ state == #done and: [ discarded not and: [ backstop isNil and: [ id notNil ] ] ] ]) ifFalse: [ ^ self ].
-	backstop := AsyncJobFinalizer id: id session: session.
-	FinalizationRegistry default add: self finalizer: backstop
-]
-
-{ #category : 'private' }
-AsyncJob >> removeBackstop [
-	"My C side was discarded: my finalizer has nothing left to do. It stays in the registry until I am collected (removing it cost 1.9 us a job, adding it 0.7 us), and then does nothing"
-
-	backstop ifNil: [ ^ self ].
-	backstop forget.
-	backstop := nil
 ]
 
 { #category : 'accessing' }

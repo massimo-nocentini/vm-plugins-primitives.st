@@ -7,9 +7,9 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 - `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks; `#spin` counts microseconds of wall-clock time from its first step (a thread that is descheduled still counts), and its progress is that count;
 - `ensureDispatcher`: every submit, every wait and every `whenDone:` sends it, so that a dispatcher (or a slice-mode stepper) that was suspended (halted in a debugger, sent `suspend`) is replaced; a dispatcher or a stepper that is terminated (by the debugger, by a user) starts its successor itself, so that the waits already blocked end too, unless the pool was unloaded meanwhile (`unload`).
 
-The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
+The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe); a done job whose owner collects keeps its key in `Jobs` and its id in `Delivered` until its result is collected or it is discarded, and when the image collected the job before that (dropped done, only polled with `isDone` or `waitTimeout:`), the dispatcher discards its C side after the next garbage collection (`sweepDelivered`; no `FinalizationRegistry`, SPEC DA-11); when the image collected the `AsyncJob` before its record came, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
 
-`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key, `Held` the jobs that have `whenDone:` blocks or a waiting process (held until their blocks run and their waiters wake: a process blocked on a job's Semaphore is reachable only through the job). `Lock`, a Mutex, guards them and the configuration.
+`Jobs` is a WeakValueDictionary from key to job (a job that no one holds is collected), `Ids` the ids of the submitted jobs by key until their records come, `Delivered` those of the done jobs whose results are still to collect, `Swept` the state of the last sweep of `Delivered`, `Held` the jobs that have `whenDone:` blocks or a waiting process (held until their blocks run and their waiters wake: a process blocked on a job's Semaphore is reachable only through the job). `Lock`, a Mutex, guards them and the configuration.
 
 I am a system class of the SessionManager: at a resuming start (`startUp: true`) the VM has no trace of the jobs of the earlier session; I forget them, mark them stale (their waiters wake and get `AsyncJobStale`), and, when the earlier session had configured the pool, register a fresh semaphore, configure the pool again (with `threads:` as it was set) and start a fresh dispatcher (and stepper). Each `AsyncJob` holds the token of its session (`session`) and never passes an id of an earlier session to the VM. A save while jobs run needs nothing: their inputs and outputs are C memory. Nothing is done at quit: the threads end with the process.
 "
@@ -21,6 +21,7 @@ Class {
 		'ConfiguredBefore',
 		'Dispatcher',
 		'Held',
+		'Delivered',
 		'Ids',
 		'Jobs',
 		'Lock',
@@ -32,6 +33,7 @@ Class {
 		'SessionOf',
 		'Stepper',
 		'StepperSemaphore',
+		'Swept',
 		'Threads'
 	],
 	#category : 'AsyncJobs',
@@ -113,7 +115,7 @@ AsyncJobs class >> dispatcherEnded: aProcess [
 
 { #category : 'private' }
 AsyncJobs class >> drainInto: anArray [
-	"Deliver every record of the completion ring"
+	"Deliver every record of the completion ring, then sweep Delivered when garbage collections ran since the last sweep"
 
 	| n |
 	[
@@ -127,7 +129,11 @@ AsyncJobs class >> drainInto: anArray [
 				state: (anArray at: 3 * index - 1)
 				value: (anArray at: 3 * index) ]
 				on: Error
-				do: [ :error | error return: nil ] ] ]
+				do: [ :error | error return: nil ] ] ].
+	(Delivered isNil or: [ Delivered isEmpty ]) ifFalse: [
+		[ self sweepDeliveredIfCollected ]
+			on: Error
+			do: [ :error | error return: nil ] ]
 ]
 
 { #category : 'private' }
@@ -176,19 +182,30 @@ AsyncJobs class >> finished: key state: stateCode value: anInteger [
 	| job id ending |
 	self critical: [
 		job := Jobs at: key ifAbsent: [ nil ].
-		Jobs removeKey: key ifAbsent: [ nil ].
 		id := Ids removeKey: key ifAbsent: [ nil ].
 		"the end is stored under the same lock that removes the key: a submitter that finds the key gone (submitted:) finds the job done"
-		job ifNotNil: [ ending := job endLocked: stateCode value: anInteger ] ].
+		job ifNotNil: [ ending := job endLocked: stateCode value: anInteger ].
+		(job notNil and: [ job discardsWhenFinished not ])
+			ifTrue: [
+				"done, its result to collect: the key stays in Jobs, which holds the job weakly, and its id goes to Delivered (or there from submitted:, when the record came first), so that sweepDelivered discards it if the image drops the job"
+				id ifNotNil: [ Delivered at: key put: id ] ]
+			ifFalse: [ Jobs removeKey: key ifAbsent: [ nil ] ] ].
 	job ifNil: [
 		"the image collected the job (or discarded it, which forgot its id)"
 		id ifNotNil: [ AsyncJobsPrimitives primDiscard: id ].
 		^ self ].
 	ending ifNotNil: [ job wake: ending first run: ending last ].
 	id ifNil: [ ^ self ]. "the submitter goes on with the id (submitted:)"
-	job discardsWhenFinished
-		ifTrue: [ job discardFinished ]
-		ifFalse: [ job registerBackstop ]
+	job discardsWhenFinished ifTrue: [ job discardFinished ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> collected: aJob [
+	"aJob's result was collected (AsyncJob>>#collectedResult): it leaves Delivered and Jobs"
+
+	self critical: [
+		(Delivered notNil and: [ (Delivered removeKey: aJob key ifAbsent: [ nil ]) notNil ]) ifTrue: [
+			(Jobs at: aJob key ifAbsent: [ nil ]) == aJob ifTrue: [ Jobs removeKey: aJob key ] ] ]
 ]
 
 { #category : 'private' }
@@ -199,6 +216,7 @@ AsyncJobs class >> forget: aJob [
 		Jobs ifNotNil: [
 			(Jobs at: aJob key ifAbsent: [ nil ]) == aJob ifTrue: [ Jobs removeKey: aJob key ].
 			Ids removeKey: aJob key ifAbsent: [ nil ].
+			Delivered removeKey: aJob key ifAbsent: [ nil ].
 			Held remove: aJob ifAbsent: [ nil ] ] ]
 ]
 
@@ -214,12 +232,14 @@ AsyncJobs class >> initialize [
 
 	Lock ifNil: [ Lock := Mutex new ].
 	NextKey ifNil: [ NextKey := 0 ].
+	"an image that ran an earlier version of mine in this session has its tables but not Delivered"
+	(Jobs notNil and: [ Delivered isNil ]) ifTrue: [ Delivered := Dictionary new ].
 	SessionManager default registerSystemClassNamed: self name
 ]
 
 { #category : 'accessing' }
 AsyncJobs class >> info [
-	"The pool, as a Dictionary: the VM's counters (#protocol #version #mode #threads #maxThreads #cpus #queued #running #finished #submitted #completed #semaphore #ringHighWater; #finished counts the finished jobs not discarded) and mine (#jobs: the keys registered, #ids, #held)"
+	"The pool, as a Dictionary: the VM's counters (#protocol #version #mode #threads #maxThreads #cpus #queued #running #finished #submitted #completed #semaphore #ringHighWater; #finished counts the finished jobs not discarded) and mine (#jobs: the keys registered, #ids, #delivered: the done jobs whose results are still to collect, #held)"
 
 	| slots info |
 	slots := AsyncJobsPrimitives primInfo ifNil: [ ^ AsyncJobsUnavailable signal ].
@@ -232,6 +252,7 @@ AsyncJobs class >> info [
 		info
 			at: #jobs put: Jobs size;
 			at: #ids put: Ids size;
+			at: #delivered put: Delivered size;
 			at: #held put: Held size ].
 	^ info
 ]
@@ -352,6 +373,8 @@ AsyncJobs class >> resetSession [
 	Available := Mode := nil.
 	Jobs := WeakValueDictionary new.
 	Ids := Dictionary new.
+	Delivered := Dictionary new.
+	Swept := nil.
 	Held := IdentitySet new.
 	NextKey ifNil: [ NextKey := 0 ].
 	Session := Object new.
@@ -410,6 +433,50 @@ AsyncJobs class >> stepOn: aSemaphore [
 		Stepper == me ifTrue: [ aSemaphore wait ] ]
 ]
 
+{ #category : 'jobs' }
+AsyncJobs class >> sweepDelivered [
+	"Discard the C side of the done jobs whose results were to collect and that the image collected (dropped without result or discard). The dispatcher sends it after garbage collections (sweepDeliveredIfCollected); answer how many were discarded"
+
+	| dead |
+	dead := self critical: [
+		        | found |
+		        found := OrderedCollection new.
+		        Delivered ifNotNil: [
+			        Delivered keysAndValuesDo: [ :key :id | (Jobs at: key ifAbsent: [ nil ]) ifNil: [ found add: key -> id ] ].
+			        found do: [ :each |
+				        Delivered removeKey: each key.
+				        Jobs removeKey: each key ifAbsent: [ nil ] ].
+			        Swept := {
+				                 self garbageCollections.
+				                 Delivered size.
+				                 Time millisecondClockValue } ].
+		        found ].
+	dead do: [ :each |
+		[ AsyncJobsPrimitives primDiscard: each value ]
+			on: AsyncJobError
+			do: [ :error | error return: nil ] ].
+	^ dead size
+]
+
+{ #category : 'private' }
+AsyncJobs class >> sweepDeliveredIfCollected [
+	"sweepDelivered when garbage collections ran since the last sweep (only they drop jobs) and either Delivered doubled since then or a second passed: a sweep reads every entry, so that many results held by the image are not read again at every drain"
+
+	| gcs |
+	gcs := self garbageCollections.
+	Swept ifNil: [ ^ self sweepDelivered ].
+	(Swept first = gcs or: [
+		 Delivered size < (2 * (Swept at: 2)) and: [ Time millisecondClockValue - (Swept at: 3) < 1000 ] ]) ifTrue: [ ^ 0 ].
+	^ self sweepDelivered
+]
+
+{ #category : 'private' }
+AsyncJobs class >> garbageCollections [
+	"The full and young-space garbage collections the VM ran since it started"
+
+	^ (Smalltalk vm parameterAt: 7) + (Smalltalk vm parameterAt: 9)
+]
+
 { #category : 'private' }
 AsyncJobs class >> stepperEnded: aProcess [
 	"The stepper aProcess ended (terminated by a user or the debugger): when it is still the stepper, start its successor, as dispatcherEnded: does for the dispatcher, so that the jobs already submitted in slice mode still run"
@@ -457,23 +524,22 @@ AsyncJobs class >> stopStepper [
 
 { #category : 'private' }
 AsyncJobs class >> submitted: aJob [
-	"The owner's submit primitive answered aJob's id: keep it under its key, so that the dispatcher can discard the job if the image collects it. When the key is gone, either the record came first (the job finished before the submitter went on; the dispatcher stored its end under the lock that removed the key, so it is done): discard the C side now if nothing is to be collected; or the job was discarded meanwhile (by another process, while the submit primitive ran): discard its id, which the discard may not have known"
+	"The owner's submit primitive answered aJob's id: keep it under its key (in Ids, or in Delivered when its record came first and its result is to collect), so that the dispatcher can discard the job if the image collects it. When the key is gone, either the record came first (the job finished before the submitter went on; the dispatcher stored its end under the lock that removed the key, so it is done): discard the C side now if nothing is to be collected; or the job was discarded meanwhile (by another process, while the submit primitive ran): discard its id, which the discard may not have known"
 
 	| registered |
 	registered := self critical: [
 		              (Jobs notNil and: [ (Jobs at: aJob key ifAbsent: [ nil ]) == aJob ])
 			              ifTrue: [
-				              Ids at: aJob key put: aJob id.
+				              "a done job whose result is to collect (its record came first) is kept for sweepDelivered"
+				              (aJob isFinishedState
+					               ifTrue: [ Delivered ]
+					               ifFalse: [ Ids ]) at: aJob key put: aJob id.
 				              true ]
 			              ifFalse: [ false ] ].
 	registered ifFalse: [
 		aJob isDiscarded
 			ifTrue: [ aJob discardId: aJob id ]
-			ifFalse: [
-				aJob isDone ifTrue: [
-					aJob discardsWhenFinished
-						ifTrue: [ aJob discardFinished ]
-						ifFalse: [ aJob registerBackstop ] ] ] ].
+			ifFalse: [ (aJob isDone and: [ aJob discardsWhenFinished ]) ifTrue: [ aJob discardFinished ] ] ].
 	Mode = 2 ifTrue: [ self kickStepper ]
 ]
 
