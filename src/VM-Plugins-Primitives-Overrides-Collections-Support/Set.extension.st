@@ -1,37 +1,46 @@
 Extension { #name : 'Set' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
+Set >> elementsFrom: start [
+	"How many of my elements lie in my slots from start on (presizedSelect:thenCollect: asks it when its answer clusters, rarely: it reads those slots)"
+
+	| count |
+	count := 0.
+	start to: array size do: [ :index | (array at: index) ifNotNil: [ count := count + 1 ] ].
+	^ count
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Set >> presizedReject: rejectBlock thenCollect: collectBlock [
 	"Collection>>#reject:thenCollect:, whose answer does not cluster, as presizedSelect:thenCollect: makes it for the elements that rejectBlock does not reject"
 
-	| newCollection limit index stop next capacity value hash previous read identity streak |
+	| newCollection initial slotsLimit index stop step value size grown run limit |
 	newCollection := self copyEmpty.
-	limit := array size.
-	index := read := previous := streak := 0.
-	identity := self class == IdentitySet.
-	next := 64.
-	[ index < limit ] whileTrue: [
-		stop := index + 64 min: limit.
+	initial := newCollection capacity.
+	slotsLimit := array size.
+	index := 0.
+	step := 256.
+	grown := false.
+	[ index < slotsLimit ] whileTrue: [
+		stop := index + step min: slotsLimit.
+		size := newCollection size.
 		index + 1 to: stop do: [ :slotIndex |
 			(array at: slotIndex) ifNotNil: [ :slot |
 				| each |
 				each := slot enclosedElement.
 				(rejectBlock value: each) ifFalse: [ value := newCollection add: (collectBlock value: each) ] ] ].
 		index := stop.
-		newCollection size < next ifFalse: [
-			capacity := newCollection capacity.
-			hash := (identity
-				         ifTrue: [ value identityHash ]
-				         ifFalse: [ value hash ]) \\ limit.
-			streak := (hash - previous \\ limit - (index - read)) abs < 256
-				          ifTrue: [ streak + 1 ]
-				          ifFalse: [ 0 ].
-			(streak >= 3 and: [ capacity > 256 and: [ index > capacity and: [ newCollection size + 64 > (capacity * 3 // 8) and: [ newCollection size * 8 > (index * 3) ] ] ] ]) ifTrue: [
+		(newCollection size > size and: [ newCollection capacity >= 512 ]) ifTrue: [
+			run := VMPrimitiveCollectionOverrides clusterOf: newCollection at: value.
+			limit := VMPrimitiveCollectionOverrides clusterLimitOf: newCollection.
+			step := run * 4 > limit
+				        ifTrue: [ 64 ]
+				        ifFalse: [ 256 ].
+			(run > limit and: [ VMPrimitiveCollectionOverrides may: newCollection outgrow: (self elementsFrom: index + 1) ]) ifTrue: [
 				VMPrimitiveCollectionOverrides grow: newCollection.
-				capacity := newCollection capacity ].
-			previous := hash.
-			read := index.
-			next := capacity * 3 // 8 - 64 ] ].
+				grown := true.
+				step := 256 ] ] ].
+	grown ifTrue: [ VMPrimitiveCollectionOverrides fit: newCollection from: initial ].
 	^ newCollection
 ]
 
@@ -64,35 +73,34 @@ Set >> presizedSelect: aBlock [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Set >> presizedSelect: selectBlock thenCollect: collectBlock [
-	"Collection>>#select:thenCollect:, whose answer does not cluster: the values of collectBlock for the elements that selectBlock selects, in the order of my slots (as Set>>#do: enumerates them), are added to my copyEmpty as they come, as Pharo's code adds them (of two equal values, 1 and 1.0, the first is kept), and the answer grows as in Pharo's code, to Pharo's capacities, but sooner when its values follow my slots. Values that follow my slots (the elements themselves, or values whose hashes differ from theirs by a constant) home in the answer's slots in the order of mine: once my slots read outnumber its capacity they home a second time where the first ones are, and a table filled to three quarters by two such sweeps holds one cluster that every later value walks (Pharo's capacities double, so mine is close to twice, four times... the answer's: Set>>#select:thenCollect: of 1,000,000 SmallIntegers took more than 60 s, keeping 5 in 6 of them 133 s). Every 64 of my slots, once the answer holds 64 values, it is looked at: when the hash of the last value advanced, modulo my capacity, as my slots read did since the last look (give or take 256), at three looks in a row (values drawn at random do so at one look in 30 or so), and my slots read outnumber its capacity, of more than 256 slots (smaller tables, which Pharo's code grows for few values, cost a few thousand probes at most), and the values are three eighths of my slots read or more (fewer, as a selection of half of my elements gives, cannot fill two sweeps beyond three quarters), it is grown (VMPrimitiveCollectionOverrides class>>#grow:, as HashedCollection>>#grow would) once the next 64 slots could fill three eighths of it: two sweeps then fill none of it beyond three quarters. Values that do not follow my slots home anywhere, and the answer grows as in Pharo's code only, as large. Nothing is estimated or counted per value; the loops are written out, without blocks of their own"
+	"Collection>>#select:thenCollect:, whose answer does not cluster: the values of collectBlock for the elements that selectBlock selects, in the order of my slots (as Set>>#do: enumerates them), are added to my copyEmpty as they come, as Pharo's code adds them (of two equal values, 1 and 1.0, the first is kept), and the answer grows as in Pharo's code, and sooner when it clusters: every 256 of my slots that added a value (every 64 while the runs are longer than a quarter of the limit below), in an answer of 512 slots or more, the run of occupied slots from the home of the last value added is walked (VMPrimitiveCollectionOverrides class>>#clusterOf:at:), and when it is longer than a sixteenth of the answer's capacity (256 slots at most, clusterLimitOf:) and my elements left may still grow the answer (may:outgrow:, elementsFrom:), the answer is grown at once (grow:), as HashedCollection>>#grow would. Values whose homes follow my slots (the elements, x negated, x + k, x * 2...) sweep the smaller tables that Pharo's code grows the answer through two times and more (Pharo's capacities double: mine is close to twice, four times... theirs), and every later value walks the cluster that two sweeps leave: Set>>#select:thenCollect: of 1,000,000 SmallIntegers took 125 s, x negated 124 s, keeping 5 in 6 of them 133 s. An answer grown so is fitted to Pharo's capacity for its size at the end (fit:from:), so that it is as large as Pharo's. The loops are written out, without blocks of their own"
 
-	| newCollection limit index stop next capacity value hash previous read identity streak |
+	| newCollection initial slotsLimit index stop step value size grown run limit |
 	newCollection := self copyEmpty.
-	limit := array size.
-	index := read := previous := streak := 0.
-	identity := self class == IdentitySet.
-	next := 64.
-	[ index < limit ] whileTrue: [
-		stop := index + 64 min: limit.
+	initial := newCollection capacity.
+	slotsLimit := array size.
+	index := 0.
+	step := 256.
+	grown := false.
+	[ index < slotsLimit ] whileTrue: [
+		stop := index + step min: slotsLimit.
+		size := newCollection size.
 		index + 1 to: stop do: [ :slotIndex |
 			(array at: slotIndex) ifNotNil: [ :slot |
 				| each |
 				each := slot enclosedElement.
 				(selectBlock value: each) ifTrue: [ value := newCollection add: (collectBlock value: each) ] ] ].
 		index := stop.
-		newCollection size < next ifFalse: [
-			capacity := newCollection capacity.
-			hash := (identity
-				         ifTrue: [ value identityHash ]
-				         ifFalse: [ value hash ]) \\ limit.
-			streak := (hash - previous \\ limit - (index - read)) abs < 256
-				          ifTrue: [ streak + 1 ]
-				          ifFalse: [ 0 ].
-			(streak >= 3 and: [ capacity > 256 and: [ index > capacity and: [ newCollection size + 64 > (capacity * 3 // 8) and: [ newCollection size * 8 > (index * 3) ] ] ] ]) ifTrue: [
+		(newCollection size > size and: [ newCollection capacity >= 512 ]) ifTrue: [
+			run := VMPrimitiveCollectionOverrides clusterOf: newCollection at: value.
+			limit := VMPrimitiveCollectionOverrides clusterLimitOf: newCollection.
+			step := run * 4 > limit
+				        ifTrue: [ 64 ]
+				        ifFalse: [ 256 ].
+			(run > limit and: [ VMPrimitiveCollectionOverrides may: newCollection outgrow: (self elementsFrom: index + 1) ]) ifTrue: [
 				VMPrimitiveCollectionOverrides grow: newCollection.
-				capacity := newCollection capacity ].
-			previous := hash.
-			read := index.
-			next := capacity * 3 // 8 - 64 ] ].
+				grown := true.
+				step := 256 ] ] ].
+	grown ifTrue: [ VMPrimitiveCollectionOverrides fit: newCollection from: initial ].
 	^ newCollection
 ]

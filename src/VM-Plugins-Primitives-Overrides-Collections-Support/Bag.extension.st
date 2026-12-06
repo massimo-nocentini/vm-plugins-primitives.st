@@ -15,39 +15,48 @@ Bag >> presizeContentsToHold: count [
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
-Bag >> presizedCollect: aBlock [
-	"Collection>>#collect:, whose answer does not cluster: aBlock is evaluated for each occurrence of each element, in the order of Bag>>#do: (the slots of my contents, each element as many times as it occurs), and its values are added to my copyEmpty as Pharo's code adds them, as they come, in that order (of two equal values, 1 and 1.0, the first is kept). The answer's contents grow as in Pharo's code, to Pharo's capacities, but sooner when the values follow the slots of my contents (see Set>>#presizedSelect:thenCollect:): looked at each time 64 values or more were added, once they hold 64 values, they are grown (VMPrimitiveCollectionOverrides class>>#grow:) when the hash of the last value advanced as the slots of my contents read did, at three looks in a row, those slots outnumber their capacity, of more than 256 slots, and the values held are three eighths of them or more, and the next 64 values could fill three eighths of them. My contents are a Dictionary or an IdentityDictionary (Bag>>#collect: checks), whose Array the loop reads once, as Dictionary>>#associationsDo: does; the loop is written out, without blocks of its own"
+Bag >> occurrencesFrom: start [
+	"How many occurrences of my elements lie in the slots of my contents from start on (presizedCollect: asks it when its answer clusters, rarely: it reads those slots)"
 
-	| newCollection answer slots limit next values capacity value hash previous read identity streak |
+	| slots count |
+	slots := contents array.
+	count := 0.
+	start to: slots size do: [ :index | (slots at: index) ifNotNil: [ :assoc | count := count + assoc value ] ].
+	^ count
+]
+
+{ #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
+Bag >> presizedCollect: aBlock [
+	"Collection>>#collect:, whose answer does not cluster: aBlock is evaluated for each occurrence of each element, in the order of Bag>>#do: (the slots of my contents, each element as many times as it occurs), and its values are added to my copyEmpty as Pharo's code adds them, as they come, in that order (of two equal values, 1 and 1.0, the first is kept). The answer's contents grow as in Pharo's code, and sooner when they cluster (see Set>>#presizedSelect:thenCollect:): looked at each time 256 values or more were added and a new one among them (64 while the runs are longer than a quarter of the limit), once they have 512 slots, they are grown when the run of occupied slots from the home of the last value is longer than a sixteenth of their capacity, 256 slots at most (VMPrimitiveCollectionOverrides class>>#clusterOf:at:, #clusterLimitOf:) and my occurrences left may still grow them (may:outgrow:, occurrencesFrom:), and fitted to Pharo's capacity at the end (fit:from:). My contents are a Dictionary or an IdentityDictionary (Bag>>#collect: checks), whose Array the loop reads once, as Dictionary>>#associationsDo: does; the loop is written out, without blocks of its own"
+
+	| newCollection answer initial slots values value size grown step run limit |
 	newCollection := self copyEmpty.
 	answer := newCollection presizableContents.
+	initial := answer capacity.
 	slots := contents array.
-	limit := slots size.
-	next := 64.
-	values := previous := read := streak := 0.
-	identity := contents class == IdentityDictionary.
-	1 to: limit do: [ :index |
+	values := size := 0.
+	step := 256.
+	grown := false.
+	1 to: slots size do: [ :index |
 		(slots at: index) ifNotNil: [ :assoc |
 			| each count |
 			each := assoc key.
 			count := assoc value.
 			1 to: count do: [ :occurrence | value := newCollection add: (aBlock value: each) ].
-			(values := values + count) < 64 ifFalse: [
+			(values := values + count) < step ifFalse: [
 				values := 0.
-				answer size < next ifFalse: [
-					capacity := answer capacity.
-					hash := (identity
-						         ifTrue: [ value identityHash ]
-						         ifFalse: [ value hash ]) \\ limit.
-					streak := (hash - previous \\ limit - (index - read)) abs < 256
-						          ifTrue: [ streak + 1 ]
-						          ifFalse: [ 0 ].
-					(streak >= 3 and: [ capacity > 256 and: [ index > capacity and: [ answer size + 64 > (capacity * 3 // 8) and: [ answer size * 8 > (index * 3) ] ] ] ]) ifTrue: [
+				(answer size > size and: [ answer capacity >= 512 ]) ifTrue: [
+					run := VMPrimitiveCollectionOverrides clusterOf: answer at: value.
+					limit := VMPrimitiveCollectionOverrides clusterLimitOf: answer.
+					step := run * 4 > limit
+						        ifTrue: [ 64 ]
+						        ifFalse: [ 256 ].
+					(run > limit and: [ VMPrimitiveCollectionOverrides may: answer outgrow: (self occurrencesFrom: index + 1) ]) ifTrue: [
 						VMPrimitiveCollectionOverrides grow: answer.
-						capacity := answer capacity ].
-					previous := hash.
-					read := index.
-					next := capacity * 3 // 8 - 64 ] ] ] ].
+						grown := true.
+						step := 256 ] ].
+				size := answer size ] ] ].
+	grown ifTrue: [ VMPrimitiveCollectionOverrides fit: answer from: initial ].
 	^ newCollection
 ]
 

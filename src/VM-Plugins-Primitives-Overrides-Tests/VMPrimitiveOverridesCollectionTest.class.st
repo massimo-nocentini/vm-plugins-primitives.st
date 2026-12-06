@@ -69,20 +69,10 @@ VMPrimitiveOverridesCollectionTest >> assertRun: actual equals: expected for: op
 ]
 
 { #category : 'asserting' }
-VMPrimitiveOverridesCollectionTest >> assertCapacity: capacity holds: size against: pharosCapacity [
-	"An answer of the overrides that collect values: it holds its size within three quarters of its capacity, and is at most 4 times as large as Pharo's"
-
-	self assert: size <= (capacity - (capacity // 4 max: 1)).
-	self assert: capacity <= (4 * pharosCapacity)
-]
-
-{ #category : 'asserting' }
 VMPrimitiveOverridesCollectionTest >> assertCapacityOf: block [
-	"The answer of block, which collects values, with the overrides against Pharo's (assertCapacity:holds:against:)"
+	"The answer of block, which collects values, with the overrides: as large as Pharo's"
 
-	| pharo |
-	pharo := self snapshotOf: (self pharo: block).
-	self assertCapacity: (self snapshotOf: (self ours: block)) second holds: pharo first size against: pharo second
+	self assert: (self snapshotOf: (self ours: block)) second equals: (self snapshotOf: (self pharo: block)) second
 ]
 
 { #category : 'data' }
@@ -305,7 +295,7 @@ VMPrimitiveOverridesCollectionTest >> snapshotOf: aCollection [
 
 { #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testCapacities [
-	"The answers of the overrides are as large as Pharo's (VMPrimitiveCollectionOverrides class>>#presize:toHold: follows HashedCollection>>#fullCheck and #grow), for every size up to 300 and around the capacities of Pharo's table up to 70,241; with the switch nil (VM-Plugins-Primitives-Overrides-Collections-Support removed) they are Pharo's, slot for slot. The answers that collect values (Set>>#select:thenCollect:, #reject:thenCollect:, Bag>>#collect:: collapsing) grow to Pharo's capacities, but sooner (VMPrimitiveCollectionOverrides class>>#grow:): they hold their values within three quarters of their capacity, at most 4 times Pharo's, also when the values are all distinct at first, then all equal"
+	"The answers of the overrides are as large as Pharo's (VMPrimitiveCollectionOverrides class>>#presize:toHold: follows HashedCollection>>#fullCheck and #grow), for every size up to 300 and around the capacities of Pharo's table up to 70,241; with the switch nil (VM-Plugins-Primitives-Overrides-Collections-Support removed) they are Pharo's, slot for slot. The answers that collect values (Set>>#select:thenCollect:, #reject:thenCollect:, Bag>>#collect:: collapsing), which grow sooner when they cluster (VMPrimitiveCollectionOverrides class>>#clusterOf:at:), end as large as Pharo's too (fit:from:), also when the values are all distinct at first, then all equal"
 
 	| sizes |
 	self timeLimit: 120 seconds.
@@ -346,9 +336,7 @@ VMPrimitiveOverridesCollectionTest >> testCapacities [
 				expected := self pharo: block.
 				mine := (self snapshotOf: (self ours: block)) second.
 				pharo := (self snapshotOf: expected) second.
-				(collapsing includes: block)
-					ifTrue: [ self assertCapacity: mine holds: (self snapshotOf: expected) first size against: pharo ]
-					ifFalse: [ self assert: mine equals: pharo ].
+				self assert: mine equals: pharo.
 				n < 100 ifTrue: [
 					self assert: (self snapshotOf: (VMPrimitiveCollectionOverrides active: nil during: block)) equals: (self snapshotOf: expected) ] ] ] ].
 		"values all distinct at first, then all equal: the answer grows only for the distinct ones"
@@ -378,7 +366,7 @@ VMPrimitiveOverridesCollectionTest >> testCapacities [
 
 { #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testClustering [
-	"1,300 keys whose hashes are 7,919 i mod 2 * 2,213, in a Dictionary, a Set or a Bag of 2,213 slots (the Dictionary grown to it, the others made by new: 1,300): Pharo's code adds them in the order of the receiver's slots to a table of 1,097 slots (2,213 = 2 * 1,097 + 19), whose first slots then receive the keys of two sweeps of the receiver, and every later key walks the cluster they make: 11,557 comparisons of keys for Dictionary>>#collect:, where the receiver's construction made 663. The overrides compare keys at most as often as that construction did, plus what the first 64 elements cost in tables of up to 97 slots (at most 64 * 64 / 2 comparisons; 116 for a Dictionary or a Set here, 344 for a Bag, 508 and 1,328 for the enumerations that collect values, which grow their answer through such tables until it holds 64 values), a tenth of Pharo's count at most (a fifth for those), and none in an IdentityDictionary, an IdentitySet or an IdentityBag (which compare their keys by identity, without =). Set>>#collect: is Pharo's, which makes its answer of the receiver's size: it is only checked to compare as few keys, as are selections of 5 in 6 and 2 in 3 of the keys by select:thenCollect: and reject:thenCollect: (an estimate of the distinct values from the slots read grew the answer to 1,097 slots there)"
+	"1,300 keys whose hashes are 7,919 i mod 2 * 2,213, in a Dictionary, a Set or a Bag of 2,213 slots (the Dictionary grown to it, the others made by new: 1,300): Pharo's code adds them in the order of the receiver's slots to a table of 1,097 slots (2,213 = 2 * 1,097 + 19), whose first slots then receive the keys of two sweeps of the receiver, and every later key walks the cluster they make: 11,557 comparisons of keys for Dictionary>>#collect:, where the receiver's construction made 663. The overrides that presize compare keys at most as often as that construction did, plus what the first 64 elements cost in tables of up to 97 slots (at most 64 * 64 / 2 comparisons; 116 for a Dictionary or a Set here, 344 for a Bag), a tenth of Pharo's count at most, and none in an IdentityDictionary, an IdentitySet or an IdentityBag (which compare their keys by identity, without =). The enumerations that collect values (Set>>#select:thenCollect:, #reject:thenCollect:, Bag>>#collect:) compare them at most as often as Pharo's code at this size, where the clusters are tens of slots long (testCollectedValuesDoNotCluster checks larger sizes). Set>>#collect: is Pharo's, which makes its answer of the receiver's size: it is only checked to compare as few keys, as are selections of 5 in 6 and 2 in 3 of the keys by select:thenCollect: and reject:thenCollect:"
 
 	| counter keys |
 	counter := { 0 }.
@@ -428,13 +416,134 @@ VMPrimitiveOverridesCollectionTest >> testClustering [
 			actual := self ours: [ operation value: receiver ].
 			ours := counter first.
 			self assert: actual equals: expected.
-			self assert: ours <= (built + 2048).
-			((#( #Dictionary #Set #Bag ) includes: class name) and: [ class ~~ Set or: [ index < 5 ] ]) ifTrue: [
-				self assert: pharo > (10 * built).
-				"the enumerations that collect values grow their answer through tables of up to 97 slots until it holds 64 values, as Pharo's code does: from a twentieth to a ninth of the comparisons of Pharo's code here (Set>>#select:thenCollect: 508, Bag>>#collect: 1,328 of 11,996), at most a fifth"
-				self assert: pharo > ((class == Bag and: [ index = 3 ]) | (class == Set and: [ index > 2 ])
-						 ifTrue: [ 5 * ours ]
-						 ifFalse: [ 10 * ours ]) ] ] ]
+			((class includesBehavior: Bag) ifTrue: [ index = 3 ] ifFalse: [ index > 2 and: [ index ~= 5 ] ])
+				ifTrue: [
+					"the enumerations that collect values add them as Pharo's code does, and grow their answer sooner only when a cluster is longer than a sixteenth of its capacity (VMPrimitiveCollectionOverrides class>>#clusterOf:at:): at this size they compare keys at most as often as Pharo's code (Set>>#select:thenCollect: 7,515 of 11,557, Bag>>#collect: 7,051 of 11,996; testCollectedValuesDoNotCluster for larger sizes)"
+					self assert: ours <= pharo ]
+				ifFalse: [
+					self assert: ours <= (built + 2048).
+					((#( #Dictionary #Set #Bag ) includes: class name) and: [ class ~~ Set or: [ index < 5 ] ]) ifTrue: [
+						self assert: pharo > (10 * built).
+						self assert: pharo > (10 * ours) ] ] ] ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> pharosCapacityFor: size from: initialCapacity [
+	"The capacity that Pharo's code gives a table of initialCapacity once size distinct elements were added to it one by one (HashedCollection>>#fullCheck, #grow)"
+
+	| capacity |
+	capacity := initialCapacity.
+	[ size > (capacity - (capacity // 4 max: 1)) ] whileTrue: [ capacity := HashTableSizes atLeast: capacity * 2 ].
+	^ capacity
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testCollectedValuesDoNotCluster [
+	"Sizes where Pharo's code is quadratic: 100,000 keys whose hashes are those of the SmallIntegers 1 to 100,000 (hashMultiply), in a Set, a Bag and a Bag where each occurs 3 times, collected as keys whose hashes are those of x, x negated, 2 x and x + 1,000, all or 5 in 6 of them (the cases of Set>>#select:thenCollect: of 1,000,000 SmallIntegers, 125 s with Pharo's code, x negated 124 s, 5 in 6 133 s, Bag>>#collect: 11.4 s). Pharo's code compares such keys up to 920 times per value collected by Bag>>#collect: here (not run: it takes seconds to minutes; see the commit); the overrides at most 8 times per value collected (the evaluations of the block; 5.8 for Bag>>#collect: of x + 1,000, where Pharo's code compares them 497 times), and their answers are as large as Pharo's (pharosCapacityFor:from:)"
+
+	| counter keys n hashes |
+	self timeLimit: 120 seconds.
+	n := 100000.
+	counter := { 0 }.
+	keys := (1 to: n) collect: [ :i | VMPrimitiveOverridesHashedKey hash: i hash counter: counter ].
+	hashes := {
+		          ('x' -> [ :i | i hash ]).
+		          ('x negated' -> [ :i | i negated hash ]).
+		          ('2 x' -> [ :i | (2 * i) hash ]).
+		          ('x + 1000' -> [ :i | (i + 1000) hash ]) }.
+	{ Set. Bag. #triple } do: [ :kind |
+		| receiver |
+		receiver := (kind == Set ifTrue: [ Set ] ifFalse: [ Bag ]) new.
+		keys do: [ :key | receiver add: key withOccurrences: (kind == #triple ifTrue: [ 3 ] ifFalse: [ 1 ]) ].
+		hashes do: [ :mapping |
+			| values value operations |
+			values := IdentityDictionary new: n.
+			keys doWithIndex: [ :key :i | values at: key put: (VMPrimitiveOverridesHashedKey hash: (mapping value value: i) counter: counter) ].
+			value := [ :x | values at: x ].
+			operations := kind == Set
+				              ifTrue: [
+					              {
+						              ('select:thenCollect:' -> [ receiver select: [ :x | true ] thenCollect: value ]).
+						              ('select:thenCollect: 5 in 6' -> [ receiver select: [ :x | x hash \\ 6 ~= 0 ] thenCollect: value ]).
+						              ('reject:thenCollect: 1 in 6' -> [ receiver reject: [ :x | x hash \\ 6 = 0 ] thenCollect: value ]) } ]
+				              ifFalse: [ { ('collect:' -> [ receiver collect: value ]) } ].
+			operations do: [ :operation |
+				| answer table |
+				counter at: 1 put: 0.
+				answer := self ours: operation value.
+				table := answer isDictionary | (answer isKindOf: Set)
+					         ifTrue: [ answer ]
+					         ifFalse: [ self contentsOf: answer ].
+				self
+					assert: counter first <= (8 * receiver size)
+					description: kind printString , ' ' , operation key , ' ' , mapping key , ': ' , counter first printString , ' comparisons for ' , receiver size printString , ' values'.
+				self assert: table capacity equals: (self pharosCapacityFor: table size from: ((answer isKindOf: Set)
+							  ifTrue: [ Set new capacity ]
+							  ifFalse: [ (self contentsOf: Bag new) capacity ])) ] ] ]
+]
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testClusteringOfCollectedValues [
+	"The enumerations that collect values (Set>>#select:thenCollect:, #reject:thenCollect:, Bag>>#collect:) over a receiver of 2,213 slots (made by new: 1,300) holding 1,300 keys whose hashes are 7,919 i mod 2 * 2,213, collecting other keys whose hashes follow the receiver's slots: the same (x), backwards (4,425 - h, as x negated does), shifted (h + 1,000), doubled (2 h), every fifth replaced by one key (a sentinel), a plateau of 400 sentinels in the middle, and keeping 5 in 6 or 1 in 3 of them; for the Bags each element once or 3 times. Pharo's code adds them in the order of the receiver's slots to tables that its own slots sweep two times and more, which at this size makes clusters of tens of slots (up to 40,584 comparisons, 10 per value). The overrides, which measure the clusters every 256 slots (VMPrimitiveCollectionOverrides class>>#clusterOf:at:) and send no = to do so, compare keys at most as often as Pharo's code; their answers are equal to Pharo's and as large. testCollectedValuesDoNotCluster checks sizes where Pharo's code is quadratic"
+
+	| counter keys mirror maps selections |
+	self timeLimit: 120 seconds.
+	counter := { 0 }.
+	keys := (1 to: 1300) collect: [ :i | VMPrimitiveOverridesHashedKey hash: i * 7919 \\ (2 * 2213) counter: counter ].
+	mirror := [ :hashBlock |
+	          | map |
+	          map := IdentityDictionary new.
+	          keys do: [ :key | map at: key put: (VMPrimitiveOverridesHashedKey hash: (hashBlock value: key hash) counter: counter) ].
+	          map ].
+	maps := OrderedCollection new.
+	maps
+		add: 'same' -> nil;
+		add: 'backwards' -> (mirror value: [ :h | 4425 - h ]);
+		add: 'shifted' -> (mirror value: [ :h | h + 1000 ]);
+		add: 'doubled' -> (mirror value: [ :h | 2 * h ]).
+	(mirror value: [ :h | h ]) in: [ :same |
+		| sentinel plateau seen |
+		sentinel := VMPrimitiveOverridesHashedKey hash: 0 counter: counter.
+		maps add: 'sentinel' -> (same collect: [ :each | each hash \\ 5 = 0 ifTrue: [ sentinel ] ifFalse: [ each ] ]).
+		seen := 0.
+		plateau := IdentityDictionary new.
+		(Set new: 1300) addAll: keys; do: [ :key |
+			seen := seen + 1.
+			plateau at: key put: ((seen between: 451 and: 850) ifTrue: [ sentinel ] ifFalse: [ same at: key ]) ].
+		maps add: 'plateau' -> plateau ].
+	selections := { 'all' -> [ :x | true ]. '5 in 6' -> [ :x | x hash \\ 6 ~= 0 ]. '1 in 3' -> [ :x | x hash \\ 3 = 0 ] }.
+	{ Set. Bag. #triple } do: [ :kind |
+		| receiver built |
+		counter at: 1 put: 0.
+		receiver := (kind == Set ifTrue: [ Set ] ifFalse: [ Bag ]) new: keys size.
+		keys do: [ :key | receiver add: key withOccurrences: (kind == #triple ifTrue: [ 3 ] ifFalse: [ 1 ]) ].
+		built := counter first.
+		self assert: (self snapshotOf: receiver) second equals: 2213.
+		maps do: [ :map |
+			| value operations |
+			value := map value
+				         ifNil: [ [ :x | x ] ]
+				         ifNotNil: [ :m | [ :x | m at: x ] ].
+			operations := kind == Set
+				              ifTrue: [
+					              selections flatCollect: [ :selection |
+						              {
+							              ('select:thenCollect: ' , selection key) -> [ receiver select: selection value thenCollect: value ].
+							              ('reject:thenCollect: ' , selection key) -> [ receiver reject: [ :x | (selection value value: x) not ] thenCollect: value ] } ] ]
+				              ifFalse: [ { 'collect:' -> [ receiver collect: value ] } ].
+			operations do: [ :operation |
+				| expected actual pharo ours |
+				counter at: 1 put: 0.
+				expected := self pharo: operation value.
+				pharo := counter first.
+				counter at: 1 put: 0.
+				actual := self ours: operation value.
+				ours := counter first.
+				self assert: actual equals: expected.
+				self assert: (self snapshotOf: actual) second equals: (self snapshotOf: expected) second.
+				self
+					assert: ours <= pharo
+					description: kind printString , ' ' , operation key , ' ' , map key , ': ' , ours printString , ' comparisons, Pharo ' , pharo printString ] ] ]
 ]
 
 { #category : 'tests' }
