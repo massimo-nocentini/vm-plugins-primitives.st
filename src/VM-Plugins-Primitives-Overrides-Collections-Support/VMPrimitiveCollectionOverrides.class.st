@@ -80,10 +80,10 @@ VMPrimitiveCollectionOverrides class >> presize: aHashedCollection toHold: count
 
 { #category : 'presizing' }
 VMPrimitiveCollectionOverrides class >> expect: distinct distinctOf: total after: drawn [
-	"The number of distinct values to expect among total values, when the first drawn of them held distinct ones: drawn values drawn at random among d equally likely ones hold d * (1 - e ^ (drawn negated / d)) distinct ones on average (the coupon collector's), solved here for d by bisection, then the same for total. Values that were all distinct are expected all distinct (total): those of a block that answers its argument, or one as distinct, which are the ones that cluster in Pharo's code. A guess, which a table grown for it corrects on the way: when more come, it grows as in Pharo's code"
+	"The number of distinct values to expect among total values, when the first drawn of them held distinct ones: drawn values drawn at random among d equally likely ones hold d * (1 - e ^ (drawn negated / d)) distinct ones on average (the coupon collector's), solved here for d by bisection, then the same for total. Values of which at least 8 in 9 were distinct are expected all distinct (total): those of a block that answers its argument, or one as distinct, which are the ones that cluster in Pharo's code (drawn may be an estimate, and the bisection, 20 steps with exp, cost 5 % of Set>>#select:thenCollect: of 100 SmallIntegers). A guess, which a table grown for it corrects on the way: when more come, it grows as in Pharo's code"
 
 	| low high middle |
-	drawn <= distinct ifTrue: [ ^ total ].
+	drawn * 8 <= (distinct * 9) ifTrue: [ ^ total ].
 	low := distinct asFloat.
 	high := total asFloat * 64.0.
 	high * (1.0 - (drawn negated / high) exp) < distinct ifTrue: [ ^ total ].
