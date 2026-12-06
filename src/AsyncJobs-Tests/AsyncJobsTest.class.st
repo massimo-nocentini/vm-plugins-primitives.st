@@ -345,6 +345,27 @@ AsyncJobsTest >> testRecordBeforeTheSubmitterGoesOn [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testCollectedBeforeSubmittedLeavesNothing [
+	"A job whose owner collects ends before its submitter goes on, and another process (a whenDone: block, a waiter of higher priority) collects its result between the submitter's id: and submitted: (forced here in that order): its key and its id must leave AsyncJobs' tables, and the VM keeps nothing of it"
+
+	| before job anId |
+	self requirePlugin.
+	self idle.
+	before := AsyncJobs info.
+	job := AsyncJobs newJobFor: owner.
+	anId := AsyncJobsPrimitives primSubmitProbe: 0 arg: 0 key: job key.
+	"the record came first: the dispatcher stored the end, and the key stays (no id known yet)"
+	self waitUntil: [ job isDone ].
+	"the submitter's id: stores the id, then is preempted before submitted:"
+	job instVarNamed: 'id' put: anId.
+	self assert: job result equals: { #collected. 0 }.
+	AsyncJobs submitted: job.
+	self assert: (AsyncJobs info at: #delivered) equals: (before at: #delivered).
+	self assert: (AsyncJobs info at: #jobs) equals: (before at: #jobs).
+	self assert: (self finishedDelta: before) equals: 0
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testDiscardBeforeSubmit [
 	"A job discarded before its submit is refused; one discarded while its submit primitive runs (by another process) is discarded once its id is known: the VM keeps nothing of either"
 

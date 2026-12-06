@@ -204,11 +204,11 @@ AsyncJobs class >> finished: key state: stateCode value: anInteger [
 
 { #category : 'private' }
 AsyncJobs class >> collected: aJob [
-	"aJob's result was collected (AsyncJob>>#collectedResult): it leaves Delivered and Jobs"
+	"aJob's result was collected (AsyncJob>>#collectedResult): it leaves Delivered and Jobs. Also when its id is not in Delivered yet: its record came before its submitter went on, and another process collected it before submitted:, which then finds the key gone and leaves nothing behind"
 
 	self critical: [
-		(Delivered notNil and: [ (Delivered removeKey: aJob key ifAbsent: [ nil ]) notNil ]) ifTrue: [
-			(Jobs at: aJob key ifAbsent: [ nil ]) == aJob ifTrue: [ Jobs removeKey: aJob key ] ] ]
+		Delivered ifNotNil: [ Delivered removeKey: aJob key ifAbsent: [ nil ] ].
+		(Jobs notNil and: [ (Jobs at: aJob key ifAbsent: [ nil ]) == aJob ]) ifTrue: [ Jobs removeKey: aJob key ] ]
 ]
 
 { #category : 'private' }
@@ -534,9 +534,9 @@ AsyncJobs class >> submitted: aJob [
 		              (Jobs notNil and: [ (Jobs at: aJob key ifAbsent: [ nil ]) == aJob ])
 			              ifTrue: [
 				              "a done job whose result is to collect (its record came first) is kept for sweepDelivered"
-				              (aJob isFinishedState
-					               ifTrue: [ Delivered ]
-					               ifFalse: [ Ids ]) at: aJob key put: aJob id.
+				              aJob isFinishedState
+					              ifTrue: [ aJob isDiscarded ifFalse: [ Delivered at: aJob key put: aJob id ] ]
+					              ifFalse: [ Ids at: aJob key put: aJob id ].
 				              true ]
 			              ifFalse: [ false ] ].
 	registered ifFalse: [
