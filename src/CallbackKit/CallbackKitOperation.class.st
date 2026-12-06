@@ -21,7 +21,7 @@ Then my own slot, which no plugin reads: `closed`, true once `close` was sent wh
 
 A request whose objects could not be made on the operation's stack (no room in object memory: the plugin never collects nor grows memory there) arrives with `requestArgs` the number of bytes it needs and `requestSeq` unchanged; `run:` then collects garbage, grows memory when that freed too little (as `Behavior>>#handleFailingBasicNew:` does), and sends the primitive again, which makes the request.
 
-I am reusable: once my primitive returned I am fresh again (id 0), and a `run:` that starts on an operation that was closed (by an unwind of `run:`, the Restart of `run:` in the debugger among them) starts a new library call. The Restart of `answerPendingRequest` in the debugger evaluates the block again for the same request.
+I am reusable: once my primitive returned I am fresh again (id 0), and a `run:` that starts on an operation that was closed (by an unwind of `run:`, the Restart of `run:` in the debugger among them) starts a new library call. That call starts from the state the close left in the library: a call that continues an earlier one may refuse to start over (sqlite.st: the Restart of the `run:` of a cursor's later batch signals `SQLiteMisuse`, its statement having been reset by the close; the first batch runs again from its first row). The Restart of `answerPendingRequest` in the debugger evaluates the block again for the same request.
 
 A failure of my plugin's primitive that concerns me is signalled by `failed:` (the primitives send it): `CallbackKitBadAnswer`, `CallbackKitTooDeep`, `CallbackKitAborted`, `CallbackKitStale`, `CallbackKitUnavailable`, or `CallbackKitError`; I am closed first.
 "
