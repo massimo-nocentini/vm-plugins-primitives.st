@@ -828,3 +828,22 @@ CallbackKitTest >> testWrongThread [
 	self assert: error class equals: CallbackKitWrongThread.
 	self assertNoLiveOperation
 ]
+
+{ #category : 'tests' }
+CallbackKitTest >> testRunDoesNotRunTwiceAnOperationFinishedElsewhere [
+	"A resume sent by hand from a block (or from another process) that finishes the operation leaves it fresh: run: signals CallbackKitError instead of sending its primitive again, which would run the library call twice (agy's review of workflow 5, cbkit A6)"
+
+	| op calls error |
+	self requireBackend.
+	calls := 0.
+	op := self operationFor: [ :i |
+		      (calls := calls + 1) > 3 ifTrue: [ self error: 'the library call ran again' ].
+		      op instVarNamed: #answerSeq put: op requestSeq.
+		      self prims primCallbackResume: op answer: 7.
+		      i ].
+	error := [ op run: [ self prims primCallN: 1 tag: 1 op: op ] ] on: CallbackKitError do: [ :e | e ].
+	self assert: (error isKindOf: CallbackKitError).
+	self assert: (error messageText includesSubstring: 'finished by another sender').
+	self assert: calls equals: 1.
+	self assertNoLiveOperation
+]

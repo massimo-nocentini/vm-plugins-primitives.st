@@ -323,15 +323,20 @@ CallbackKitOperation >> run: aSendBlock [
 	^ [
 	  result := aSendBlock value.
 	  [ result == self ] whileTrue: [
-		  requestSeq = answerSeq
-			  ifTrue: [ self makeRoom: (rooms := rooms + 1) ]
-			  ifFalse: [
-				  rooms := 0.
-				  self answerPendingRequest ].
-		  "a live operation goes on with the kit's lighter resume (the destinations are kept in buffers); one made fresh again (no room for its result) starts afresh with its own primitive"
-		  result := id = 0
-			            ifTrue: [ aSendBlock value ]
-			            ifFalse: [ primitives primCallbackResume: self answer: answer ] ].
+		  "a live operation goes on with the kit's lighter resume (the destinations are kept in buffers)"
+		  result := requestSeq = answerSeq
+			            ifTrue: [
+				            self makeRoom: (rooms := rooms + 1).
+				            "one made fresh again (no room for its result) starts afresh with its own primitive"
+				            id = 0
+					            ifTrue: [ aSendBlock value ]
+					            ifFalse: [ primitives primCallbackResume: self answer: answer ] ]
+			            ifFalse: [
+				            rooms := 0.
+				            self answerPendingRequest.
+				            "the plugin never makes an operation fresh while its block runs: an id of 0 here is the work of another sender of the resume (by hand, or from another process), and the call must not run twice"
+				            id = 0 ifTrue: [ ^ self signalFinishedElsewhere ].
+				            primitives primCallbackResume: self answer: answer ] ].
 	  answer := nil.
 	  result ] ifCurtailed: [ self close ]
 ]
@@ -340,6 +345,14 @@ CallbackKitOperation >> run: aSendBlock [
 CallbackKitOperation >> session [
 
 	^ session
+]
+
+{ #category : 'failures' }
+CallbackKitOperation >> signalFinishedElsewhere [
+	"run: found me fresh after a block answered: my library call was finished by a resume that run: did not send, whose result run: does not have"
+
+	^ (CallbackKitError new operation: self) signal:
+		  'the operation was finished by another sender of the resume while its block ran: its result is not known here'
 ]
 
 { #category : 'failures' }
