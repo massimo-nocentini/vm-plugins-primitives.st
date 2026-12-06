@@ -19,7 +19,7 @@ My slots are read and written by the plugins by index, in this order (layout ver
 - `session`: the session of the operations I was started in (see `CallbackKit`).
 Then my own slot, which no plugin reads: `closed`, true once `close` was sent while I had an id.
 
-A request whose objects could not be made on the operation's stack (no room in object memory: the plugin never collects nor grows memory there) arrives with `requestArgs` the number of bytes it needs and `requestSeq` unchanged; `run:` then collects garbage, grows memory when that freed too little (as `Behavior>>#handleFailingBasicNew:` does), and sends the primitive again, which makes the request.
+A request whose objects could not be made on the operation's stack (no room in object memory: the plugin never collects nor grows memory there) arrives with `requestArgs` the number of bytes it needs and `requestSeq` unchanged; `run:` then collects garbage, grows memory when that freed too little (as `Behavior>>#handleFailingBasicNew:` does), and sends the primitive again, which makes the request. The same answer, with my id 0 (fresh again), comes when the objects of the primitive's own result could not be made (a row of SQLite): the resend runs the library call afresh. The plugins never fail with `#'insufficient object memory'` there: the VM's own retry of that failure is not safe for them. When the resend finds no room again, `run:` grows memory by twice the bytes, and the third time in a row it signals `OutOfMemory`.
 
 I am reusable: once my primitive returned I am fresh again (id 0), and a `run:` that starts on an operation that was closed (by an unwind of `run:`, the Restart of `run:` in the debugger among them) starts a new library call. That call starts from the state the close left in the library: a call that continues an earlier one may refuse to start over (sqlite.st: the Restart of the `run:` of a cursor's later batch signals `SQLiteMisuse`, its statement having been reset by the close; the first batch runs again from its first row). The Restart of `answerPendingRequest` in the debugger evaluates the block again for the same request.
 
@@ -215,11 +215,23 @@ CallbackKitOperation >> isStale [
 
 { #category : 'running' }
 CallbackKitOperation >> makeRoom [
-	"The primitive answered me without a request to evaluate: the request it has to make needs requestArgs bytes that object memory could not give on the operation's stack. Collect garbage and grow memory when that freed too little, so that the next send makes it"
+	"The primitive answered me without a request to evaluate: what it has to make (a request, or the objects of its result) needs requestArgs bytes that object memory could not give. Collect garbage and grow memory when that freed too little, so that the next send makes it"
+
+	self makeRoom: 1
+]
+
+{ #category : 'running' }
+CallbackKitOperation >> makeRoom: attempt [
+	"makeRoom for the attempt-th time in a row (no request answered in between): the first collects and grows memory when that freed too little (as Behavior>>#handleFailingBasicNew: does), the second collects and grows by twice requestArgs whatever was freed (the bytes may be spread over free chunks too small), the third signals OutOfMemory"
 
 	requestArgs isInteger ifFalse: [ ^ (CallbackKitError new operation: self) signal: 'the primitive answered the operation without a request' ].
 	RoomMade := self class roomMade + 1.
-	Smalltalk garbageCollect < requestArgs ifTrue: [ Smalltalk growMemoryByAtLeast: requestArgs ]
+	attempt >= 3 ifTrue: [ ^ OutOfMemory signal ].
+	attempt = 1 ifTrue: [
+		Smalltalk garbageCollect < requestArgs ifTrue: [ Smalltalk growMemoryByAtLeast: requestArgs ].
+		^ self ].
+	Smalltalk garbageCollect.
+	Smalltalk growMemoryByAtLeast: requestArgs * 2
 ]
 
 { #category : 'running' }
@@ -299,14 +311,17 @@ CallbackKitOperation >> requestTag [
 CallbackKitOperation >> run: aSendBlock [
 	"Answer the result of the callback-capable primitive that aSendBlock sends with me as its operation, once its library call returned. While a request is pending the primitive answers me: evaluate its block (in this process) and send the primitive again. When this process unwinds before the end (an error handled outside, a non-local return, terminate), close me"
 
-	| result |
+	| result rooms |
 	id = 0 ifFalse: [ self prepareRun ].
 	session := CurrentSession.
+	rooms := 0.
 	^ [
 	  [ (result := aSendBlock value) == self ] whileTrue: [
 		  requestSeq = answerSeq
-			  ifTrue: [ self makeRoom ]
-			  ifFalse: [ self answerPendingRequest ] ].
+			  ifTrue: [ self makeRoom: (rooms := rooms + 1) ]
+			  ifFalse: [
+				  rooms := 0.
+				  self answerPendingRequest ] ].
 	  answer := nil.
 	  result ] ifCurtailed: [ self close ]
 ]

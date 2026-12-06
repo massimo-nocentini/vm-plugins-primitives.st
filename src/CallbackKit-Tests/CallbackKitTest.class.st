@@ -537,6 +537,26 @@ CallbackKitTest >> testRoomForLargeRequests [
 ]
 
 { #category : 'tests' }
+CallbackKitTest >> testRoomNotFoundThreeTimesSignalsOutOfMemory [
+	"A primitive that answers the operation fresh with the bytes to make room for (no room in object memory), again and again: run: makes room twice (the second time growing memory by twice the bytes whatever the collection freed), then signals OutOfMemory instead of looping"
+
+	| op sends room |
+	op := CallbackKitOperation primitives: CallbackKitTestMissingPrimitives registry: CallbackKitRegistry new.
+	sends := 0.
+	room := CallbackKitOperation roomMade.
+	self
+		should: [
+			op run: [
+				sends := sends + 1.
+				op instVarNamed: #requestArgs put: 4096.
+				op ] ]
+		raise: OutOfMemory.
+	self assert: sends equals: 3.
+	self assert: CallbackKitOperation roomMade - room equals: 3.
+	self deny: op isLive
+]
+
+{ #category : 'tests' }
 CallbackKitTest >> testRunTwiceIsRefused [
 	"One operation per primitive call: run: of an operation that runs signals CallbackKitError"
 
