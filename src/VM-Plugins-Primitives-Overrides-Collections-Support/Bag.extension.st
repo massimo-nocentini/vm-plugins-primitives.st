@@ -17,16 +17,16 @@ Bag >> presizeContentsToHold: count [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Bag >> presizedCollect: aBlock [
-	"Collection>>#collect:, whose answer does not cluster: aBlock is evaluated for each occurrence of each element, in the order of Bag>>#do: (the slots of my contents, each element as many times as it occurs), and its values are added to my copyEmpty as Pharo's code adds them, as they come, in that order (of two equal values, 1 and 1.0, the first is kept). The answer's contents grow as in Pharo's code, and sooner when they cluster (see Set>>#presizedSelect:thenCollect:): looked at each time 256 values or more were added and a new one among them (64 while the runs are longer than a quarter of the limit), once they have 512 slots, they are grown when the run of occupied slots from the home of the last value is longer than a sixteenth of their capacity, 256 slots at most (VMPrimitiveCollectionOverrides class>>#clusterOf:at:, #clusterLimitOf:) and my occurrences left may still grow them (may:outgrow:, occurrencesOf:from:), and fitted to Pharo's capacity at the end (fit:from:). My contents are a Dictionary or an IdentityDictionary (Bag>>#collect: checks), whose Array the loop reads once, as Dictionary>>#associationsDo: does; the loop is written out, without blocks of its own"
+	"Collection>>#collect:, whose answer does not cluster: aBlock is evaluated for each occurrence of each element, in the order of Bag>>#do: (the slots of my contents, each element as many times as it occurs), and its values are added to my copyEmpty as Pharo's code adds them, as they come, in that order (of two equal values, 1 and 1.0, the first is kept). The answer's contents grow as in Pharo's code, and sooner when they cluster (see Set>>#presizedSelect:thenCollect:): looked at each time 256 values or more were added and a new one among them (64 while the runs are longer than a quarter of the limit), once they have 512 slots, they are grown when the run of occupied slots from the home of the last value is longer than a sixteenth of their capacity, 256 slots at most (VMPrimitiveCollectionOverrides class>>#clusterOf:at:, #clusterLimitOf:) and my occurrences left in the slots the loop reads may still grow them (may:outgrow:, occurrencesIn:from:; once they cannot, the looks stop), and fitted to Pharo's capacity at the end (fit:from:). My contents are a Dictionary or an IdentityDictionary (Bag>>#collect: checks), whose Array the loop reads once, as Dictionary>>#associationsDo: does; the loop is written out, without blocks of its own"
 
-	| newCollection answer initial slots values value size grown step run limit |
+	| newCollection answer initial slots values value size grown step run limit settled |
 	newCollection := self copyEmpty.
-	answer := newCollection presizableContents.
+	answer := VMPrimitiveCollectionOverrides contentsOf: newCollection.
 	initial := answer capacity.
 	slots := contents array.
 	values := size := 0.
 	step := 256.
-	grown := false.
+	grown := settled := false.
 	1 to: slots size do: [ :index |
 		(slots at: index) ifNotNil: [ :assoc |
 			| each count |
@@ -35,16 +35,22 @@ Bag >> presizedCollect: aBlock [
 			1 to: count do: [ :occurrence | value := newCollection add: (aBlock value: each) ].
 			(values := values + count) < step ifFalse: [
 				values := 0.
-				(answer size > size and: [ answer capacity >= 512 ]) ifTrue: [
+				(answer size > size and: [ answer capacity >= 512 and: [ settled not ] ]) ifTrue: [
 					run := VMPrimitiveCollectionOverrides clusterOf: answer at: value.
 					limit := VMPrimitiveCollectionOverrides clusterLimitOf: answer.
 					step := run * 4 > limit
 						        ifTrue: [ 64 ]
 						        ifFalse: [ 256 ].
-					(run > limit and: [ VMPrimitiveCollectionOverrides may: answer outgrow: (VMPrimitiveCollectionOverrides occurrencesOf: self from: index + 1) ]) ifTrue: [
-						VMPrimitiveCollectionOverrides grow: answer.
-						grown := true.
-						step := 256 ] ].
+					run > limit ifTrue: [
+						(VMPrimitiveCollectionOverrides may: answer outgrow: (VMPrimitiveCollectionOverrides occurrencesIn: slots from: index + 1))
+							ifTrue: [
+								VMPrimitiveCollectionOverrides grow: answer.
+								grown := true.
+								step := 256 ]
+							ifFalse: [
+								"the answer's size plus my occurrences left in slots never grows: it can no longer grow, and no look is needed any more"
+								settled := true.
+								step := 256 ] ] ].
 				size := answer size ] ] ].
 	grown ifTrue: [ VMPrimitiveCollectionOverrides fit: answer from: initial ].
 	^ newCollection
