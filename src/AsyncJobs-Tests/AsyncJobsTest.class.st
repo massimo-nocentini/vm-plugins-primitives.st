@@ -223,6 +223,95 @@ AsyncJobsTest >> testSuspendedDispatcherReplaced [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testSuspendedDispatcherWithExcessSignal [
+	"A dispatcher halted (in a debugger) between its last drain and its wait, with one signal of the pool's semaphore not consumed: the dispatcher that replaces it, started by a submit of a process of lower priority, runs at once, drains nothing and waits; it must be the dispatcher by then, or it ends and the first wait times out"
+
+	| old job |
+	self requirePlugin.
+	(self probe: #noop arg: 0) wait.
+	(Delay forMilliseconds: 50) wait.
+	old := AsyncJobs dispatcherProcess.
+	old suspend.
+	[
+	AsyncJobs poolSemaphore signal.
+	job := self spin: 100000.
+	self deny: AsyncJobs dispatcherProcess identicalTo: old.
+	self deny: AsyncJobs dispatcherProcess isTerminated.
+	self assert: (job waitTimeout: 5000) ] ensure: [ old resume ]
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testWhenDoneWithSuspendedDispatcher [
+	"A whenDone: block registered while the dispatcher is suspended (halted in a debugger) runs: whenDone: replaces the dispatcher as a wait does"
+
+	| job old ran |
+	self requirePlugin.
+	job := self spin: 200000.
+	old := AsyncJobs dispatcherProcess.
+	old suspend.
+	[
+	ran := false.
+	job whenDone: [ ran := true ].
+	self waitUntil: [ ran ] ] ensure: [ old resume ]
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testSuspendedStepperReplaced [
+	"Slice mode: a stepper halted (in a debugger) is replaced by the next wait, which then ends"
+
+	| old job |
+	self requirePlugin.
+	(AsyncJobs info at: #mode) == #wasm ifTrue: [ self skip: 'the VM runs the steps on WebAssembly' ].
+	self threads: 0.
+	(self probe: #noop arg: 0) wait.
+	old := AsyncJobs stepperProcess.
+	old suspend.
+	[
+	job := self probe: #spin arg: 100000.
+	self assert: (job waitTimeout: 5000).
+	self deny: AsyncJobs stepperProcess identicalTo: old ] ensure: [ old resume ].
+	"the old one, resumed, ends: it is no longer the stepper"
+	self waitUntil: [ old isTerminated ].
+	self assert: ((self probe: #spin arg: 1000) waitTimeout: 5000)
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testTerminatedStepperRestarted [
+	"Slice mode: a stepper terminated while a process waits for a job starts its successor, and the wait ends"
+
+	| job result old |
+	self requirePlugin.
+	(AsyncJobs info at: #mode) == #wasm ifTrue: [ self skip: 'the VM runs the steps on WebAssembly' ].
+	self threads: 0.
+	job := self probe: #spin arg: 300000.
+	[ result := job waitTimeout: 10000 ] forkAt: Processor activePriority.
+	(Delay forMilliseconds: 50) wait.
+	old := AsyncJobs stepperProcess.
+	old terminate.
+	self waitUntil: [ result notNil ].
+	self assert: result.
+	self deny: AsyncJobs stepperProcess identicalTo: old.
+	self deny: AsyncJobs stepperProcess isTerminated
+]
+
+{ #category : 'tests' }
+AsyncJobsTest >> testUnloadWhileTheDispatcherEnds [
+	"The dispatcher terminated while unload holds the lock: its restart, which waits for the lock, finds that it is no longer the dispatcher and the pool no longer configured, and starts nothing"
+
+	self requirePlugin.
+	(self probe: #noop arg: 0) wait.
+	[
+	AsyncJobs critical: [
+		AsyncJobs dispatcherProcess terminate.
+		AsyncJobs unload ].
+	(Delay forMilliseconds: 300) wait.
+	self assert: AsyncJobs dispatcherProcess isNil.
+	self assert: AsyncJobs poolSemaphore isNil.
+	self assert: (AsyncJobs info at: #semaphore) equals: 0 ] ensure: [ AsyncJobs initialize ].
+	self assert: (self probe: #noop arg: 0) wait equals: 0
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testErrorsSession [
 
 	self assert: AsyncJobStale new isFromEarlierSession.

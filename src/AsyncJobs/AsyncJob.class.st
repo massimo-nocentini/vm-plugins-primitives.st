@@ -372,7 +372,7 @@ AsyncJob >> wake: semaphores run: blocks [
 
 { #category : 'waiting' }
 AsyncJob >> whenDone: aBlock [
-	"Evaluate aBlock cull: self in a new process, at the priority of the active process, once I finished (at once if I had); I am held until then"
+	"Evaluate aBlock cull: self in a new process, at the priority of the active process, once I finished (at once if I had); I am held until then. As a wait does, a queued block makes sure that the dispatcher (and in slice mode the stepper) runs, so that a dispatcher halted in a debugger does not keep it from running"
 
 	| now |
 	self checkSession.
@@ -383,5 +383,7 @@ AsyncJob >> whenDone: aBlock [
 				       (handlers ifNil: [ handlers := OrderedCollection new ]) add: aBlock -> Processor activePriority.
 				       AsyncJobs hold: self.
 				       false ] ].
-	now ifTrue: [ self wake: nil run: { aBlock -> Processor activePriority } ]
+	now ifTrue: [ ^ self wake: nil run: { aBlock -> Processor activePriority } ].
+	AsyncJobs ensureDispatcher.
+	AsyncJobs kickStepper
 ]

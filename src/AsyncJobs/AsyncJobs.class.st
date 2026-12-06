@@ -5,7 +5,7 @@ I am the image's half of the pool of asynchronous jobs of the VM core (pharo-vm:
 - `threads`, `threads:` (0..64, nil for the VM's default; 0 is slice mode: my stepper runs the steps at `Processor userBackgroundPriority`, 20 ms at a time), `info` (a Dictionary: the VM's counters and mine);
 - `newJobFor: anOwner`: a new `AsyncJob`, registered under a fresh key before the owner's submit primitive runs (`AsyncJob>>#submitWith:`); its owner answers `collectAsyncJob:` (the result, collected once from the plugin's C state) and `errorTextFor:` (the text of a failure code);
 - `probe: kind arg: anInteger`: a probe job of the plugin (`#noop`, `#spin` and `#sleep` anInteger microseconds, `#fail` with the code anInteger negated), for the tests and the benchmarks;
-- `ensureDispatcher`: every submit and every wait sends it, so that a dispatcher that was suspended (halted in a debugger, sent `suspend`) is replaced; a dispatcher that is terminated (by the debugger, by a user) starts its successor itself, so that the waits already blocked end too.
+- `ensureDispatcher`: every submit, every wait and every `whenDone:` sends it, so that a dispatcher (or a slice-mode stepper) that was suspended (halted in a debugger, sent `suspend`) is replaced; a dispatcher or a stepper that is terminated (by the debugger, by a user) starts its successor itself, so that the waits already blocked end too, unless the pool was unloaded meanwhile (`unload`).
 
 The VM signals ONE external semaphore when a job finishes (when its completion ring goes from empty to non-empty). My dispatcher process, at `Processor lowIOPriority`, drains the ring (`AsyncJobsPrimitives primNextFinishedInto:`, up to 1,024 records at a time) and, for each record `{clientKey, state, value}`: when the job is alive, stores its state and value, wakes its waiters, forks its `whenDone:` blocks and removes the key from my tables (so that a long pipeline does not grow them), and discards the C side at once when nothing is to be collected (a failed or cancelled job, a probe), else registers the job's `AsyncJobFinalizer`, which discards it if the image drops the job before its result is collected or it is discarded; when the image collected the `AsyncJob`, it discards the C side (by the id kept under its key). An error in the delivery of one record is dropped, so that the records after it are delivered and the dispatcher is never halted. It never runs the code of an owner or of a user, and never signals the errors of the jobs: `AsyncJob>>#wait` and `#result` do, in the waiting process. A wait inside the dispatcher signals `AsyncJobError`.
 
@@ -94,13 +94,16 @@ AsyncJobs class >> dispatcherProcess [
 
 { #category : 'private' }
 AsyncJobs class >> dispatcherEnded: aProcess [
-	"The dispatcher aProcess ended (terminated by a user or the debugger): when it is still the dispatcher, start its successor at once, which drains the ring, so that the processes already waiting for a job wake (stopProcesses forgets the dispatcher before it terminates it, and a replaced one is no longer the dispatcher). Runs in the unwinding of aProcess: no lock"
+	"The dispatcher aProcess ended (terminated by a user or the debugger): when it is still the dispatcher, start its successor at once, which drains the ring, so that the processes already waiting for a job wake (stopProcesses and unload forget the dispatcher before they terminate it, and a replaced one is no longer the dispatcher). Runs in the unwinding of aProcess, so the restart runs in a process of its own, which tests again under the lock, at once with the restart, that aProcess is still the dispatcher and the pool still configured: an unload that ran meanwhile (it holds the lock while it stops the processes) is not undone"
 
 	Dispatcher == aProcess ifFalse: [ ^ self ].
 	[
-	"aProcess may not be terminated yet (it unwinds): forget it, so that ensureDispatcher starts another"
-	self critical: [ Dispatcher == aProcess ifTrue: [ Dispatcher := nil ] ].
-	[ self ensureDispatcher ]
+	[
+	self critical: [
+		(Dispatcher == aProcess and: [ PoolIndex notNil ]) ifTrue: [
+			"aProcess may not be terminated yet (it unwinds): forget it, so that ensureDispatcher starts another"
+			Dispatcher := nil.
+			self ensureDispatcher ] ] ]
 		on: AsyncJobError
 		do: [ :error | error return: nil ] ]
 		forkAt: Processor lowIOPriority
@@ -143,13 +146,18 @@ AsyncJobs class >> ensureConfiguredLocked [
 
 { #category : 'dispatcher' }
 AsyncJobs class >> ensureDispatcher [
-	"Configure the pool for this session if needed, and start the dispatcher (and, in slice mode, the stepper) unless it runs: a dispatcher that is terminated or suspended (halted in a debugger, sent suspend) is replaced. Every submit and every wait sends it; a dispatcher that is terminated starts its successor itself (dispatcherEnded:), so that the waits already blocked end too. Signal AsyncJobsUnavailable without the plugin"
+	"Configure the pool for this session if needed, and start the dispatcher (and, in slice mode, the stepper) unless it runs: a dispatcher or a stepper that is terminated or suspended (halted in a debugger, sent suspend) is replaced. Every submit, every wait and every whenDone: sends it; a dispatcher or a stepper that is terminated starts its successor itself (dispatcherEnded:, stepperEnded:), so that the waits already blocked end too. A new process is assigned to Dispatcher (Stepper) before it is resumed: at its priority it runs at once, and it ends as soon as it finds that it is not the dispatcher. Signal AsyncJobsUnavailable without the plugin"
 
 	self critical: [
 		self ensureConfiguredLocked.
-		(Dispatcher isNil or: [ Dispatcher isTerminated or: [ Dispatcher isSuspended ] ]) ifTrue: [ Dispatcher := self newDispatcher ].
+		(Dispatcher isNil or: [ Dispatcher isTerminated or: [ Dispatcher isSuspended ] ]) ifTrue: [
+			Dispatcher := self newDispatcher.
+			Dispatcher resume ].
 		Mode = 2
-			ifTrue: [ (Stepper isNil or: [ Stepper isTerminated ]) ifTrue: [ Stepper := self newStepper ] ]
+			ifTrue: [
+				(Stepper isNil or: [ Stepper isTerminated or: [ Stepper isSuspended ] ]) ifTrue: [
+					Stepper := self newStepper.
+					Stepper resume ] ]
 			ifFalse: [ self stopStepper ] ]
 ]
 
@@ -251,6 +259,7 @@ AsyncJobs class >> kickStepper [
 
 { #category : 'private' }
 AsyncJobs class >> newDispatcher [
+	"A new dispatcher, not resumed yet (ensureDispatcher assigns it first)"
 
 	| semaphore process |
 	semaphore := PoolSemaphore.
@@ -258,7 +267,6 @@ AsyncJobs class >> newDispatcher [
 	process
 		priority: Processor lowIOPriority;
 		name: 'AsyncJobs dispatcher'.
-	process resume.
 	^ process
 ]
 
@@ -289,14 +297,14 @@ AsyncJobs class >> newJobFor: anOwner collects: aBoolean [
 
 { #category : 'private' }
 AsyncJobs class >> newStepper [
+	"A new stepper, not resumed yet (ensureDispatcher assigns it first)"
 
 	| semaphore process |
 	semaphore := StepperSemaphore := Semaphore new.
-	process := [ self stepOn: semaphore ] newProcess.
+	process := [ [ self stepOn: semaphore ] ensure: [ self stepperEnded: process ] ] newProcess.
 	process
 		priority: Processor userBackgroundPriority;
 		name: 'AsyncJobs stepper'.
-	process resume.
 	^ process
 ]
 
@@ -375,11 +383,34 @@ AsyncJobs class >> startUp: resuming [
 
 { #category : 'private' }
 AsyncJobs class >> stepOn: aSemaphore [
-	"The loop of the stepper (slice mode, threads: 0): run steps 20 ms at a time while jobs are runnable, then wait for a submit"
+	"The loop of the stepper (slice mode, threads: 0): run steps 20 ms at a time while jobs are runnable, then wait for a submit. A stepper that was replaced (ensureDispatcher found it suspended) ends; an AsyncJobError of a slice (the plugin unloaded under it) counts as no runnable job left"
 
+	| me |
+	me := Processor activeProcess.
+	[ Stepper == me ] whileTrue: [
+		[
+		([ AsyncJobsPrimitives primRunSlice: 20 ]
+			 on: AsyncJobError
+			 do: [ :error | error return: 0 ]) > 0 and: [ Stepper == me ] ] whileTrue: [ Processor yield ].
+		Stepper == me ifTrue: [ aSemaphore wait ] ]
+]
+
+{ #category : 'private' }
+AsyncJobs class >> stepperEnded: aProcess [
+	"The stepper aProcess ended (terminated by a user or the debugger): when it is still the stepper, start its successor, as dispatcherEnded: does for the dispatcher, so that the jobs already submitted in slice mode still run"
+
+	Stepper == aProcess ifFalse: [ ^ self ].
 	[
-	[ (AsyncJobsPrimitives primRunSlice: 20) > 0 ] whileTrue: [ Processor yield ].
-	aSemaphore wait ] repeat
+	[
+	self critical: [
+		(Stepper == aProcess and: [ PoolIndex notNil ]) ifTrue: [
+			Stepper := StepperSemaphore := nil.
+			self ensureDispatcher.
+			self kickStepper ] ] ]
+		on: AsyncJobError
+		do: [ :error | error return: nil ] ]
+		forkAt: Processor lowIOPriority
+		named: 'AsyncJobs stepper restart'
 ]
 
 { #category : 'accessing' }
@@ -401,8 +432,11 @@ AsyncJobs class >> stopProcesses [
 
 { #category : 'private' }
 AsyncJobs class >> stopStepper [
+	"Stop the stepper, forgotten first, so that it starts no successor"
 
-	Stepper ifNotNil: [ :process | process == Processor activeProcess ifFalse: [ process terminate ] ].
+	Stepper ifNotNil: [ :process |
+		Stepper := StepperSemaphore := nil.
+		process == Processor activeProcess ifFalse: [ process terminate ] ].
 	Stepper := StepperSemaphore := nil
 ]
 
