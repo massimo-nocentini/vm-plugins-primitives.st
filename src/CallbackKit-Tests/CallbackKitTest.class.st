@@ -571,6 +571,26 @@ CallbackKitTest >> testRunTwiceIsRefused [
 ]
 
 { #category : 'tests' }
+CallbackKitTest >> testCloseOfAClosedOperationSendsNothing [
+	"A closed operation keeps its dead id. Closing it again answers nil without asking the plugin, even when a live operation has got the same id (the generation of the plugin's ids wraps after 2 raisedTo: 26 opens, agy u6 A11.2; simulated here by giving the closed operation the live one's id): the live one is not aborted"
+
+	| opA opB result |
+	self requireBackend.
+	opA := self operationFor: [ :i | 1 / 0 ].
+	self should: [ opA run: [ self prims primCallN: 3 tag: 1 op: opA ] ] raise: ZeroDivide.
+	self assert: opA isClosed.
+	opB := self operationFor: [ :i |
+		       i = 2 ifTrue: [
+			       opA instVarNamed: #id put: opB id.
+			       self assert: opA close isNil.
+			       self assert: opB isLive ].
+		       i ].
+	result := opB run: [ self prims primCallN: 3 tag: 1 op: opB ].
+	self assert: result equals: 6.
+	self assertNoLiveOperation
+]
+
+{ #category : 'tests' }
 CallbackKitTest >> testChangedDestinationsAreRefused [
 	"buffers answers a copy of the destinations: storing into it changes nothing. Destinations changed in the operation itself while a block runs (a read-only Array, one too small, reached here with instVarNamed:) are refused at the resend (CallbackKitError, #'bad argument'), nothing is written into them, and the operation is closed"
 

@@ -129,7 +129,8 @@ CallbackKitOperation >> close [
 	A plugin may refuse the close (CallbackKitError, and I stay live): an operation of the same library handle started inside one of my blocks is still live, and must end first (SQLite: a statement of my connection run by one of my blocks), as an unwinding process ends them anyway, innermost first"
 
 	| result |
-	id = 0 ifTrue: [ ^ nil ].
+	"(a closed operation keeps its dead id: never sent again, it could name a live operation once the plugin's ids wrap)"
+	(id = 0 or: [ closed ]) ifTrue: [ ^ nil ].
 	session == CurrentSession ifFalse: [
 		closed := true.
 		^ nil ].
