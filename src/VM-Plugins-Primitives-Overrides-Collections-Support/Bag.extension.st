@@ -2,32 +2,22 @@ Extension { #name : 'Bag' }
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Bag >> presizableContents [
-	"My contents, the Dictionary of my distinct elements and their numbers of occurrences, whose capacity presizedCollect: sets"
+	"My contents, the Dictionary of my distinct elements and their numbers of occurrences (kept for the processes parked in an earlier presizedCollect:; VMPrimitiveCollectionOverrides class>>#contentsOf: now)"
 
 	^ contents
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Bag >> presizeContentsToHold: count [
-	"My contents grown at once to the capacity that count distinct elements would grow them to (VMPrimitiveCollectionOverrides class>>#presize:toHold:), for presizedSelect:"
+	"My contents grown at once to the capacity that count distinct elements would grow them to (kept for the processes parked in an earlier presizedSelect:; VMPrimitiveCollectionOverrides class>>#presizeContentsOf:toHold: now)"
 
 	VMPrimitiveCollectionOverrides presize: contents toHold: count
 ]
 
-{ #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
-Bag >> occurrencesFrom: start [
-	"How many occurrences of my elements lie in the slots of my contents from start on (presizedCollect: asks it when its answer clusters, rarely: it reads those slots)"
-
-	| slots count |
-	slots := contents array.
-	count := 0.
-	start to: slots size do: [ :index | (slots at: index) ifNotNil: [ :assoc | count := count + assoc value ] ].
-	^ count
-]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Bag >> presizedCollect: aBlock [
-	"Collection>>#collect:, whose answer does not cluster: aBlock is evaluated for each occurrence of each element, in the order of Bag>>#do: (the slots of my contents, each element as many times as it occurs), and its values are added to my copyEmpty as Pharo's code adds them, as they come, in that order (of two equal values, 1 and 1.0, the first is kept). The answer's contents grow as in Pharo's code, and sooner when they cluster (see Set>>#presizedSelect:thenCollect:): looked at each time 256 values or more were added and a new one among them (64 while the runs are longer than a quarter of the limit), once they have 512 slots, they are grown when the run of occupied slots from the home of the last value is longer than a sixteenth of their capacity, 256 slots at most (VMPrimitiveCollectionOverrides class>>#clusterOf:at:, #clusterLimitOf:) and my occurrences left may still grow them (may:outgrow:, occurrencesFrom:), and fitted to Pharo's capacity at the end (fit:from:). My contents are a Dictionary or an IdentityDictionary (Bag>>#collect: checks), whose Array the loop reads once, as Dictionary>>#associationsDo: does; the loop is written out, without blocks of its own"
+	"Collection>>#collect:, whose answer does not cluster: aBlock is evaluated for each occurrence of each element, in the order of Bag>>#do: (the slots of my contents, each element as many times as it occurs), and its values are added to my copyEmpty as Pharo's code adds them, as they come, in that order (of two equal values, 1 and 1.0, the first is kept). The answer's contents grow as in Pharo's code, and sooner when they cluster (see Set>>#presizedSelect:thenCollect:): looked at each time 256 values or more were added and a new one among them (64 while the runs are longer than a quarter of the limit), once they have 512 slots, they are grown when the run of occupied slots from the home of the last value is longer than a sixteenth of their capacity, 256 slots at most (VMPrimitiveCollectionOverrides class>>#clusterOf:at:, #clusterLimitOf:) and my occurrences left may still grow them (may:outgrow:, occurrencesOf:from:), and fitted to Pharo's capacity at the end (fit:from:). My contents are a Dictionary or an IdentityDictionary (Bag>>#collect: checks), whose Array the loop reads once, as Dictionary>>#associationsDo: does; the loop is written out, without blocks of its own"
 
 	| newCollection answer initial slots values value size grown step run limit |
 	newCollection := self copyEmpty.
@@ -51,7 +41,7 @@ Bag >> presizedCollect: aBlock [
 					step := run * 4 > limit
 						        ifTrue: [ 64 ]
 						        ifFalse: [ 256 ].
-					(run > limit and: [ VMPrimitiveCollectionOverrides may: answer outgrow: (self occurrencesFrom: index + 1) ]) ifTrue: [
+					(run > limit and: [ VMPrimitiveCollectionOverrides may: answer outgrow: (VMPrimitiveCollectionOverrides occurrencesOf: self from: index + 1) ]) ifTrue: [
 						VMPrimitiveCollectionOverrides grow: answer.
 						grown := true.
 						step := 256 ] ].
@@ -85,7 +75,7 @@ Bag >> presizedSelect: aBlock [
 						at: fill + 1 put: assoc key;
 						at: (fill := fill + 2) put: kept ] ] ].
 	chunk ifNil: [ ^ newCollection ].
-	newCollection presizeContentsToHold: direct + (fill // 2) + (full ifNil: [ 0 ] ifNotNil: [ full inject: 0 into: [ :sum :each | sum + (each size // 2) ] ]).
+	VMPrimitiveCollectionOverrides presizeContentsOf: newCollection toHold: direct + (fill // 2) + (full ifNil: [ 0 ] ifNotNil: [ full inject: 0 into: [ :sum :each | sum + (each size // 2) ] ]).
 	full ifNotNil: [
 		full do: [ :each | 1 to: each size by: 2 do: [ :index | newCollection add: (each at: index) withOccurrences: (each at: index + 1) ] ] ].
 	1 to: fill by: 2 do: [ :index | newCollection add: (chunk at: index) withOccurrences: (chunk at: index + 1) ].

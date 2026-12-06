@@ -5,7 +5,9 @@ Pharo's code starts the answer empty (`copyEmpty`, a table of 5 slots) and adds 
 
 The enumerations that collect values into a Set or a Bag (`Set>>#select:thenCollect:` and `#reject:thenCollect:`, `Bag>>#collect:`) do not know how many of their values are distinct, and estimates of that number fail both ways (values that repeat only after many distinct ones, selections that keep most elements). They add their values to the answer as they come, as Pharo's code does (of two equal values, 1 and 1.0, the first is kept), and the answer grows as in Pharo's code; it ends with Pharo's capacity. The clusters come from values whose homes in the answer follow the order of the receiver's slots (the elements themselves, `x negated`, `x + k`, `x * 2`...: `SmallInteger>>#hash` is `hashMultiply`, linear modulo 2^28): Pharo's capacities double, so the receiver's is close to twice, four times... those the answer grows through, and once the slots read outnumber the answer's capacity, the values home a second time where the first ones are; a part of the answer filled beyond its slots by two sweeps holds one cluster that every later value walks. Rather than recognize such values (a rule on their hashes misses others: 679e4cf caught only those whose hashes advance as the slots do, not `x negated`), the overrides measure the clusters: every 256 slots of the receiver (256 values or more in a Bag) that added a value, in an answer of 512 slots or more, they walk the run of occupied slots from the home of the last value added (`clusterOf:at:`; only `hash` or `identityHash` is sent to the value; every 64 slots while the runs are longer than a quarter of that limit), and when it is longer than a sixteenth of the capacity, 256 slots at most (in tables up to 3/4 full whose values home at random, such runs were at most 117 slots long, in 741,457 slots), and the answer may still outgrow its capacity (`may:outgrow:`, from the receiver's elements left: otherwise its capacity is already Pharo's final one, and in a table that does not grow the probes do not depend on the order of the insertions), they grow it at once (`grow:`, as `HashedCollection>>#grow` would: the clusters of the smaller table are gone with it). An answer grown so is fitted at the end to the capacity that Pharo's code gives its size (`fit:from:`, one rehash): it is then as large as Pharo's. That rehash adds the values in the order of the larger table's slots, whose capacity is close to 2^k times the smaller's (the same chain of `HashTableSizes atLeast:`): k complete sweeps, which fill no part of it beyond what its size fills on the whole, three quarters at most. A cluster costs the probes to a bounded length before the answer grows, whatever the values; below some thousands of elements, where the clusters stay tens of slots long and few looks fall in them, the answer grows as Pharo's does.
 
-- The switch is the value of the global variable `VMPrimitiveCollectionOverridesActive`, which the overrides read without a message: true when `VMPrimitiveOverrides` is not hidden, false while `VMPrimitiveOverrides hidden: true` (which sets it through my `hidden:`), nil after I am removed from the system (my `unload`). The overrides run Pharo's code unless it is true.
+- The switch is the value of the global variable `VMPrimitiveCollectionOverridesActive`, which the overrides read without a message, after their test of the size: true when `VMPrimitiveOverrides` is not hidden, false while `VMPrimitiveOverrides hidden: true` (which sets it through my `hidden:`), nil after I am removed from the system (my `unload`), `#loading` while the baseline loads my package or `VM-Plugins-Primitives-Overrides-Collections` (its preLoad doits send `loading`, which also defines it before the overrides are compiled; its postLoad doits `loaded`; my `initialize` leaves `#loading` alone). The overrides run Pharo's code unless it is true.
+- Load the two packages with the baseline (Metacello). A load without its doits (MCVersionLoader, Iceberg's load of a package) compiles the overrides before my `initialize` defines the global variable, and Monticello's own enumerations of dictionaries of 32 keys or more then read it undeclared: the load stops on UndeclaredVariableRead (an Error in Pharo 12 to 15) and every such `Dictionary>>#collect:` fails until the variable exists. Such a load must define it first: `Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: nil` (Pharo's code until my `initialize`, at the end of the load, sets it). A switch read by a message (a class-side variable) does not help: Monticello installs the overrides before my class-side methods.
+- The methods that the overrides send while they may be parked in a loop (a block that waits) are on my class side (`select:thenCollect:of:from:to:into:`, `reject:thenCollect:of:from:to:into:`, `contentsOf:`, `elementsOf:from:`, `occurrencesOf:from:`, `presizeContentsOf:toHold:`): when my package is unloaded under such a process, my obsolete class still holds them, where the extension methods are gone. Helpers are append-only: a released helper keeps its selector and its meaning (the instance-side `presizableContents`, `presizeContentsToHold:`, `presizedSelect:thenCollect:from:to:into:` and `presizedReject:thenCollect:from:to:into:` now answer through the class-side ones), so that a process parked in an earlier override still finds what it sends.
 - They take their own way for the receivers of exactly the classes `Dictionary`, `IdentityDictionary`, `Set`, `IdentitySet`, `Bag` and `IdentityBag`, whose `species`, `copyEmpty`, `do:` and `associationsDo:` are Pharo's; every other receiver (`PluggableDictionary`, the weak collections, `MethodDictionary`, `SystemDictionary`, the classes of users...) runs Pharo's code.
 - `active` answers the switch, `active:during:` sets it while a block runs (for the tests).
 
@@ -20,7 +22,7 @@ Class {
 
 { #category : 'switch' }
 VMPrimitiveCollectionOverrides class >> active [
-	"The switch, the value of the global variable VMPrimitiveCollectionOverridesActive, which the overrides read: true when they make their answers presized, that is when VMPrimitiveOverrides is not hidden; false when hidden; nil before I am initialized and after I am removed"
+	"The switch, the value of the global variable VMPrimitiveCollectionOverridesActive, which the overrides read: true when they make their answers presized, that is when VMPrimitiveOverrides is not hidden; false when hidden; #loading while the baseline loads my package or VM-Plugins-Primitives-Overrides-Collections (loading, loaded); nil before I am initialized and after I am removed"
 
 	^ Smalltalk globals at: #VMPrimitiveCollectionOverridesActive ifAbsent: [ nil ]
 ]
@@ -33,6 +35,83 @@ VMPrimitiveCollectionOverrides class >> active: aBooleanOrNil during: aBlock [
 	saved := self active.
 	Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: aBooleanOrNil.
 	^ aBlock ensure: [ Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: saved ]
+]
+
+
+{ #category : 'helpers' }
+VMPrimitiveCollectionOverrides class >> contentsOf: aBag [
+	"The contents of aBag, the Dictionary of its distinct elements and their numbers of occurrences, Bag's first and only instance variable in Pharo 12 to 15 (VMPrimitiveOverridesCollectionTest>>#testPackages checks it): the overrides of Bag read it so after a loop that may have been parked (a class-side method, which a process parked while my package is unloaded still finds)"
+
+	^ aBag instVarAt: 1
+]
+
+{ #category : 'helpers' }
+VMPrimitiveCollectionOverrides class >> elementsOf: aSet from: start [
+	"How many elements of aSet lie in its slots from start on (Set>>#presizedSelect:thenCollect: asks it when its answer clusters, rarely: it reads those slots)"
+
+	| slots count |
+	slots := aSet array.
+	count := 0.
+	start to: slots size do: [ :index | (slots at: index) ifNotNil: [ count := count + 1 ] ].
+	^ count
+]
+
+{ #category : 'helpers' }
+VMPrimitiveCollectionOverrides class >> occurrencesOf: aBag from: start [
+	"How many occurrences of the elements of aBag lie in the slots of its contents from start on (Bag>>#presizedCollect: asks it when its answer clusters, rarely: it reads those slots)"
+
+	| slots count |
+	slots := (self contentsOf: aBag) array.
+	count := 0.
+	start to: slots size do: [ :index | (slots at: index) ifNotNil: [ :assoc | count := count + assoc value ] ].
+	^ count
+]
+
+{ #category : 'helpers' }
+VMPrimitiveCollectionOverrides class >> presizeContentsOf: aBag toHold: count [
+	"The contents of aBag grown at once to the capacity that count distinct elements would grow them to (presize:toHold:), for Bag>>#presizedSelect:"
+
+	^ self presize: (self contentsOf: aBag) toHold: count
+]
+
+{ #category : 'helpers' }
+VMPrimitiveCollectionOverrides class >> reject: rejectBlock thenCollect: collectBlock of: aDictionary from: start to: limit into: newDictionary [
+	"The rest of Dictionary>>#reject:thenCollect: (the override), from the slot start of aDictionary to limit (the size of the Array it had when the loop began, as Pharo's loop reads it once), once newDictionary holds 64 keys: the associations that Pharo's at:put: would make (Association key:value:) gathered (in Arrays of 4,096 slots at most), then added to newDictionary after it is grown at once to the capacity they would grow it to. A class-side method, which a process parked in the override's loop while my package is unloaded still finds in my obsolete class"
+
+	| slots full chunk fill |
+	slots := aDictionary array.
+	start to: limit do: [ :index |
+		| assoc |
+		assoc := slots at: index.
+		assoc ifNotNil: [
+			(rejectBlock value: assoc value) ifFalse: [
+				(chunk isNil or: [ fill = chunk size ]) ifTrue: [
+					chunk ifNotNil: [ full := self chunks: full with: chunk ].
+					chunk := Array new: ((aDictionary size min: 4096) max: 16).
+					fill := 0 ].
+				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ] ] ].
+	chunk ifNil: [ ^ newDictionary ].
+	^ self add: full and: chunk upTo: fill to: newDictionary
+]
+
+{ #category : 'helpers' }
+VMPrimitiveCollectionOverrides class >> select: selectBlock thenCollect: collectBlock of: aDictionary from: start to: limit into: newDictionary [
+	"The rest of Dictionary>>#select:thenCollect: (the override), as reject:thenCollect:of:from:to:into: makes that of Dictionary>>#reject:thenCollect:"
+
+	| slots full chunk fill |
+	slots := aDictionary array.
+	start to: limit do: [ :index |
+		| assoc |
+		assoc := slots at: index.
+		assoc ifNotNil: [
+			(selectBlock value: assoc value) ifTrue: [
+				(chunk isNil or: [ fill = chunk size ]) ifTrue: [
+					chunk ifNotNil: [ full := self chunks: full with: chunk ].
+					chunk := Array new: ((aDictionary size min: 4096) max: 16).
+					fill := 0 ].
+				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ] ] ].
+	chunk ifNil: [ ^ newDictionary ].
+	^ self add: full and: chunk upTo: fill to: newDictionary
 ]
 
 { #category : 'buffers' }
@@ -142,6 +221,27 @@ VMPrimitiveCollectionOverrides class >> hidden: aBoolean [
 
 { #category : 'class initialization' }
 VMPrimitiveCollectionOverrides class >> initialize [
+	"At the first load of my package, or of a version of it whose initialize changed: the switch from VMPrimitiveOverrides hidden, unless the baseline is loading (#loading: loaded sets it once VM-Plugins-Primitives-Overrides-Collections is loaded too)"
+
+	self active == #loading ifFalse: [ self switchFromOverrides ]
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveCollectionOverrides class >> loaded [
+	"Sent by the baseline's postLoad doits of VM-Plugins-Primitives-Overrides-Collections and of the whole load: when the switch is #loading (loading), set it from VMPrimitiveOverrides hidden"
+
+	self active == #loading ifTrue: [ self switchFromOverrides ]
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveCollectionOverrides class >> loading [
+	"Sent by the baseline's preLoad doits: the switch becomes #loading, which the overrides take for false (they run Pharo's code) and initialize leaves alone, until loaded, once both packages are loaded: Monticello installs the methods one by one, and a new override may send a helper that is not installed yet"
+
+	Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: #loading
+]
+
+{ #category : 'class initialization' }
+VMPrimitiveCollectionOverrides class >> switchFromOverrides [
 
 	self hidden: VMPrimitiveOverrides hidden
 ]

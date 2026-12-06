@@ -44,7 +44,7 @@ Dictionary >> collect: aBlock [
 Dictionary >> reject: rejectBlock thenCollect: collectBlock [
 	"Optimized version of Collection>>#reject:thenCollect:"
 
-	"Override of Pharo's method (Collections-Unordered): Pharo's loop adds to a table that grows from 5 slots and takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). For exactly a Dictionary or an IdentityDictionary of more than 64 keys, when the global variable VMPrimitiveCollectionOverridesActive is true, the second loop below is Pharo's, counting the keys it puts: at the 64th, presizedReject:thenCollect:from:to:into: makes the rest (it gathers the associations that at:put: would make, then adds them to the answer grown at once to the capacity they would grow it to). Otherwise the first loop, Pharo's unchanged, runs: smaller receivers, which never get there, pay nothing for the count (in the interpreter of the WebAssembly VM, a test of the count for each key put cost 5 % of select:thenCollect: of 10 keys)"
+	"Override of Pharo's method (Collections-Unordered): Pharo's loop adds to a table that grows from 5 slots and takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). For exactly a Dictionary or an IdentityDictionary of more than 64 keys, when the global variable VMPrimitiveCollectionOverridesActive is true, the second loop below is Pharo's, counting the keys it puts: at the 64th, VMPrimitiveCollectionOverrides class>>#reject:thenCollect:of:from:to:into: makes the rest (a class-side method: a process parked in the loop while VM-Plugins-Primitives-Overrides-Collections-Support is unloaded still finds it in the obsolete class) (it gathers the associations that at:put: would make, then adds them to the answer grown at once to the capacity they would grow it to). Otherwise the first loop, Pharo's unchanged, runs: smaller receivers, which never get there, pay nothing for the count (in the interpreter of the WebAssembly VM, a test of the count for each key put cost 5 % of select:thenCollect: of 10 keys)"
 
 	| newDictionary limit put |
 	tally = 0 ifTrue: [ ^ self copyEmpty ].
@@ -68,7 +68,7 @@ Dictionary >> reject: rejectBlock thenCollect: collectBlock [
 			(rejectBlock value: assoc value) ifFalse: [
 				newDictionary at: assoc key put: (collectBlock value: assoc value).
 				(put := put + 1) = 64 ifTrue: [
-					^ self presizedReject: rejectBlock thenCollect: collectBlock from: index + 1 to: limit into: newDictionary ] ] ] ].
+					^ VMPrimitiveCollectionOverrides reject: rejectBlock thenCollect: collectBlock of: self from: index + 1 to: limit into: newDictionary ] ] ] ].
 	^ newDictionary
 ]
 
@@ -100,7 +100,7 @@ Dictionary >> select: aBlock [
 Dictionary >> select: selectBlock thenCollect: collectBlock [
 	"Optimized version of Collection>>#select:thenCollect:"
 
-	"Override of Pharo's method (Collections-Unordered): Pharo's loop adds to a table that grows from 5 slots and takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). For exactly a Dictionary or an IdentityDictionary of more than 64 keys, when the global variable VMPrimitiveCollectionOverridesActive is true, the second loop below is Pharo's, counting the keys it puts: at the 64th, presizedSelect:thenCollect:from:to:into: makes the rest (it gathers the associations that at:put: would make, then adds them to the answer grown at once to the capacity they would grow it to). Otherwise the first loop, Pharo's unchanged, runs: smaller receivers, which never get there, pay nothing for the count (in the interpreter of the WebAssembly VM, a test of the count for each key put cost 5 % of select:thenCollect: of 10 keys)"
+	"Override of Pharo's method (Collections-Unordered): Pharo's loop adds to a table that grows from 5 slots and takes a time quadratic in my size when my capacity is close to a multiple of one of its capacities (VMPrimitiveCollectionOverrides). For exactly a Dictionary or an IdentityDictionary of more than 64 keys, when the global variable VMPrimitiveCollectionOverridesActive is true, the second loop below is Pharo's, counting the keys it puts: at the 64th, VMPrimitiveCollectionOverrides class>>#select:thenCollect:of:from:to:into: makes the rest (a class-side method: a process parked in the loop while VM-Plugins-Primitives-Overrides-Collections-Support is unloaded still finds it in the obsolete class) (it gathers the associations that at:put: would make, then adds them to the answer grown at once to the capacity they would grow it to). Otherwise the first loop, Pharo's unchanged, runs: smaller receivers, which never get there, pay nothing for the count (in the interpreter of the WebAssembly VM, a test of the count for each key put cost 5 % of select:thenCollect: of 10 keys)"
 
 	| newDictionary limit put |
 	tally = 0 ifTrue: [ ^ self copyEmpty ].
@@ -124,6 +124,6 @@ Dictionary >> select: selectBlock thenCollect: collectBlock [
 			(selectBlock value: assoc value) ifTrue: [
 				newDictionary at: assoc key put: (collectBlock value: assoc value).
 				(put := put + 1) = 64 ifTrue: [
-					^ self presizedSelect: selectBlock thenCollect: collectBlock from: index + 1 to: limit into: newDictionary ] ] ] ].
+					^ VMPrimitiveCollectionOverrides select: selectBlock thenCollect: collectBlock of: self from: index + 1 to: limit into: newDictionary ] ] ] ].
 	^ newDictionary
 ]

@@ -40,21 +40,9 @@ Dictionary >> presizedCollect: aBlock [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Dictionary >> presizedReject: rejectBlock thenCollect: collectBlock from: start to: limit into: newDictionary [
-	"The rest of Dictionary>>#reject:thenCollect: (the override), from my slot start to limit (the size of the Array I had when the loop began, as Pharo's loop reads it once), once newDictionary holds 64 keys: the associations that Pharo's at:put: would make (Association key:value:) gathered (in Arrays of 4,096 slots at most), then added to newDictionary after it is grown at once to the capacity they would grow it to (VMPrimitiveCollectionOverrides)"
+	"Kept for the processes parked in an earlier Dictionary>>#reject:thenCollect: (VMPrimitiveCollectionOverrides: its helpers are never renamed or removed): VMPrimitiveCollectionOverrides class>>#reject:thenCollect:of:from:to:into:, which the override sends now"
 
-	| full chunk fill |
-	start to: limit do: [ :index |
-		| assoc |
-		assoc := array at: index.
-		assoc ifNotNil: [
-			(rejectBlock value: assoc value) ifFalse: [
-				(chunk isNil or: [ fill = chunk size ]) ifTrue: [
-					chunk ifNotNil: [ full := VMPrimitiveCollectionOverrides chunks: full with: chunk ].
-					chunk := Array new: ((tally min: 4096) max: 16).
-					fill := 0 ].
-				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ] ] ].
-	chunk ifNil: [ ^ newDictionary ].
-	^ VMPrimitiveCollectionOverrides add: full and: chunk upTo: fill to: newDictionary
+	^ VMPrimitiveCollectionOverrides reject: rejectBlock thenCollect: collectBlock of: self from: start to: limit into: newDictionary
 ]
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
@@ -84,19 +72,7 @@ Dictionary >> presizedSelect: aBlock [
 
 { #category : '*VM-Plugins-Primitives-Overrides-Collections-Support' }
 Dictionary >> presizedSelect: selectBlock thenCollect: collectBlock from: start to: limit into: newDictionary [
-	"The rest of Dictionary>>#select:thenCollect: (the override), from my slot start to limit (the size of the Array I had when the loop began, as Pharo's loop reads it once), once newDictionary holds 64 keys: the associations that Pharo's at:put: would make (Association key:value:) gathered (in Arrays of 4,096 slots at most), then added to newDictionary after it is grown at once to the capacity they would grow it to (VMPrimitiveCollectionOverrides)"
+	"Kept for the processes parked in an earlier Dictionary>>#select:thenCollect: (VMPrimitiveCollectionOverrides: its helpers are never renamed or removed): VMPrimitiveCollectionOverrides class>>#select:thenCollect:of:from:to:into:, which the override sends now"
 
-	| full chunk fill |
-	start to: limit do: [ :index |
-		| assoc |
-		assoc := array at: index.
-		assoc ifNotNil: [
-			(selectBlock value: assoc value) ifTrue: [
-				(chunk isNil or: [ fill = chunk size ]) ifTrue: [
-					chunk ifNotNil: [ full := VMPrimitiveCollectionOverrides chunks: full with: chunk ].
-					chunk := Array new: ((tally min: 4096) max: 16).
-					fill := 0 ].
-				chunk at: (fill := fill + 1) put: (Association key: assoc key value: (collectBlock value: assoc value)) ] ] ].
-	chunk ifNil: [ ^ newDictionary ].
-	^ VMPrimitiveCollectionOverrides add: full and: chunk upTo: fill to: newDictionary
+	^ VMPrimitiveCollectionOverrides select: selectBlock thenCollect: collectBlock of: self from: start to: limit into: newDictionary
 ]

@@ -13,7 +13,7 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Primitives-Overrides-Strings-Support` and `VM-Plugins-Primitives-Overrides-Strings` (group `Overrides` too): `VMPrimitiveStringOverrides` and the methods it sends, then the override of `String>>#substrings:` (also behind `substrings`), packages of their own for the same reason;
 - `VM-Plugins-Primitives-Overrides-Packages-Support` and `VM-Plugins-Primitives-Overrides-Packages` (group `Overrides` too): `VMPrimitivePackageOverrides` and the methods that the overrides of the lookup of packages send, then `PackageOrganizer>>#packageMatchingExtensionName:`, `#basicRegisterPackage:` and `#basicUnregisterPackage:`; `-Packages-Pharo12` (Pharo 12 and 13) and `-Packages-Pharo14` (14 and later): `Package>>#name:`. Packages of their own too, for the same reason;
 - `VM-Plugins-Primitives-Overrides-Text-Support` and `VM-Plugins-Primitives-Overrides-Text` (group `Overrides` too): `VMPrimitiveTextOverrides` (the switch) and the methods that the override of `RunArray>>#copyReplaceFrom:to:with:` sends, then that override (behind the appends, replacements, concatenations and attributes of Texts), without a primitive; packages of their own for the same reason;
-- `VM-Plugins-Primitives-Overrides-Collections-Support` and `VM-Plugins-Primitives-Overrides-Collections` (group `Overrides` too): `VMPrimitiveCollectionOverrides` (the switch) and the methods that the overrides of the enumerations of hashed collections send, then those overrides: `Dictionary>>#collect:`, `#select:` (behind `reject:`), `#associationsSelect:`, `#select:thenCollect:` and `#reject:thenCollect:`, and `Set>>#select:`, `#select:thenCollect:`, `#reject:thenCollect:`, `Bag>>#select:` and `#collect:` (`select:` also behind `reject:`; Set and Bag inherit them from `Collection`), whose answers are made once, of their final size (those of the enumerations that collect values into a Set or a Bag grow as Pharo's, sooner when they cluster, and end as large as Pharo's), where Pharo's code adds to a table that grows and takes a time quadratic in the size for some capacities (31 s for `collect:` over 1,000,000 SmallIntegers); without a primitive; packages of their own for the same reason, loaded with doits (`collectionsSupportPreLoad`, `collectionsSupportPostLoad`, `collectionsOverridesPreLoad`) as those of Texts;
+- `VM-Plugins-Primitives-Overrides-Collections-Support` and `VM-Plugins-Primitives-Overrides-Collections` (group `Overrides` too): `VMPrimitiveCollectionOverrides` (the switch) and the methods that the overrides of the enumerations of hashed collections send, then those overrides: `Dictionary>>#collect:`, `#select:` (behind `reject:`), `#associationsSelect:`, `#select:thenCollect:` and `#reject:thenCollect:`, and `Set>>#select:`, `#select:thenCollect:`, `#reject:thenCollect:`, `Bag>>#select:` and `#collect:` (`select:` also behind `reject:`; Set and Bag inherit them from `Collection`), whose answers are made once, of their final size (those of the enumerations that collect values into a Set or a Bag grow as Pharo's, sooner when they cluster, and end as large as Pharo's), where Pharo's code adds to a table that grows and takes a time quadratic in the size for some capacities (31 s for `collect:` over 1,000,000 SmallIntegers); without a primitive; packages of their own for the same reason, loaded with doits (`collectionsSupportPreLoad`, `collectionsSupportPostLoad`, `collectionsOverridesPreLoad`, `collectionsOverridesPostLoad`: the switch, the global variable `VMPrimitiveCollectionOverridesActive`, is `#loading`, Pharo's code, from before the first package until both are loaded; a load without the baseline must define it first, `Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: nil`, see `VMPrimitiveCollectionOverrides`);
 - `VM-Plugins-Primitives-Overrides-LibGit` (Pharo 13 to 15, group `Overrides` too): the override of `LGitLibrary>>#initializeStructures` and `VMPrimitiveLibGitOverrides`, which compute the layouts of the LGit structures again when the image starts under another libgit2 than the one they were computed for (an image whose layouts are those of libgit2 1.4 to 1.8 aborts in its first https clone under 1.9). It requires no other package; Pharo 12, which binds libgit2 another way, does not load it;
 - `VM-Plugins-Primitives-Overrides-Tests` (group `OverridesTests`): their tests, which compare both ways.
 - `VM-Plugins-Services` (group `Services`, opt-in, not in `default`): what the Smalltalk sides of several plugins share about the VM: `VMServices class>>#mayWait` (false on WebAssembly while an FFI callback runs, natively always true) and the error `VMWaitInCallback`;
@@ -93,7 +93,8 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			with: [
 				spec
 					requires: #( 'VM-Plugins-Primitives-Overrides-Collections-Support' );
-					preLoadDoIt: #collectionsOverridesPreLoad ];
+					preLoadDoIt: #collectionsOverridesPreLoad;
+					postLoadDoIt: #collectionsOverridesPostLoad ];
 			package: 'VM-Plugins-Primitives-Overrides-Tests'
 			with: [ spec requires: #( 'VM-Plugins-Primitives-Overrides' 'VM-Plugins-Primitives-Overrides-Dates' 'VM-Plugins-Primitives-Overrides-SpecialSelectors' 'VM-Plugins-Primitives-Overrides-StringHash' 'VM-Plugins-Primitives-Overrides-Strings' 'VM-Plugins-Primitives-Overrides-Packages' 'VM-Plugins-Primitives-Overrides-Text' 'VM-Plugins-Primitives-Overrides-Collections' ) ].
 		spec
@@ -180,28 +181,35 @@ BaselineOfVMPluginsPrimitives >> cairoPluginPostLoad [
 ]
 
 { #category : 'doits' }
-BaselineOfVMPluginsPrimitives >> collectionsOverridesPreLoad [
-	"Before VM-Plugins-Primitives-Overrides-Collections is loaded: its overrides of Dictionary>>#collect: and the others read the global variable VMPrimitiveCollectionOverridesActive, which must exist when they are compiled (VMPrimitiveCollectionOverrides class>>#initialize sets it when its package is first loaded): an undeclared one would raise UndeclaredVariableRead in the enumerations of every Dictionary of other processes until the load ends"
+BaselineOfVMPluginsPrimitives >> collectionsOverridesPostLoad [
+	"After VM-Plugins-Primitives-Overrides-Collections is loaded: the switch of the overrides from VMPrimitiveOverrides hidden (VMPrimitiveCollectionOverrides class>>#loaded), now that the overrides and the methods they send are all installed"
 
-	(Smalltalk globals includesKey: #VMPrimitiveCollectionOverridesActive) ifFalse: [
-		Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: ((Smalltalk globals at: #VMPrimitiveCollectionOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
-				 (Smalltalk globals at: #VMPrimitiveOverrides) hidden not ]) ]
+	(Smalltalk globals at: #VMPrimitiveCollectionOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
+		(class class canUnderstand: #loaded)
+			ifTrue: [ class loaded ]
+			ifFalse: [ class hidden: (Smalltalk globals at: #VMPrimitiveOverrides) hidden ] ]
+]
+
+{ #category : 'doits' }
+BaselineOfVMPluginsPrimitives >> collectionsOverridesPreLoad [
+	"Before VM-Plugins-Primitives-Overrides-Collections is loaded: its overrides read the global variable VMPrimitiveCollectionOverridesActive, which must exist when they are compiled (an undeclared one would raise UndeclaredVariableRead in the enumerations of every Dictionary of 32 keys or more until the load ends), and Monticello installs them one by one: it is set to #loading (VMPrimitiveCollectionOverrides class>>#loading), so that they run Pharo's code until collectionsOverridesPostLoad"
+
+	Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: #loading
 ]
 
 { #category : 'doits' }
 BaselineOfVMPluginsPrimitives >> collectionsSupportPostLoad [
-	"After VM-Plugins-Primitives-Overrides-Collections-Support is loaded: the switch of the overrides of the enumerations of Dictionary, Set and Bag back to what VMPrimitiveOverrides hidden gives (collectionsSupportPreLoad set it to nil; VMPrimitiveCollectionOverrides class>>#initialize runs only when its package is first loaded or its source changes)"
+	"After VM-Plugins-Primitives-Overrides-Collections-Support is loaded: nothing while the switch is #loading (collectionsSupportPreLoad), which collectionsOverridesPostLoad, or overridesPostLoad when the overrides were not loaded again, ends; otherwise the switch from VMPrimitiveOverrides hidden"
 
 	(Smalltalk globals at: #VMPrimitiveCollectionOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
-		class hidden: (Smalltalk globals at: #VMPrimitiveOverrides) hidden ]
+		class active == #loading ifFalse: [ class hidden: (Smalltalk globals at: #VMPrimitiveOverrides) hidden ] ]
 ]
 
 { #category : 'doits' }
 BaselineOfVMPluginsPrimitives >> collectionsSupportPreLoad [
-	"Before VM-Plugins-Primitives-Overrides-Collections-Support is loaded over a version of it: Monticello installs its methods one by one, and a new presizedCollect: may send a method of the package that is not installed yet. The switch of the overrides, when it exists, is set to nil, so that they run Pharo's code until collectionsSupportPostLoad"
+	"Before VM-Plugins-Primitives-Overrides-Collections-Support is loaded, over a version of it or for the first time: Monticello installs its methods one by one, and a new helper may send a method of the package that is not installed yet. The switch of the overrides, the global variable VMPrimitiveCollectionOverridesActive, is set (defined, the first time) to #loading, so that they run Pharo's code until the overrides are loaded too (collectionsOverridesPostLoad, or overridesPostLoad when they are unchanged): VMPrimitiveCollectionOverrides class>>#initialize and collectionsSupportPostLoad leave it alone"
 
-	(Smalltalk globals includesKey: #VMPrimitiveCollectionOverridesActive) ifTrue: [
-		Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: nil ]
+	Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: #loading
 ]
 
 { #category : 'doits' }
@@ -234,8 +242,10 @@ BaselineOfVMPluginsPrimitives >> textOverridesPreLoad [
 
 { #category : 'doits' }
 BaselineOfVMPluginsPrimitives >> overridesPostLoad [
-	"After a load: an image that had loaded an earlier version of the overrides, with the package VM-Plugins-Primitives-Overrides-Pharo13 (Pharo 13 and later; now VM-Plugins-Primitives-Overrides-Pharo12 covers Pharo 12 and 13, VM-Plugins-Primitives-Overrides-Pharo14 Pharo 14 and later), gets Pharo's ChunkReadStream>>#next back in Pharo 13, and loses that package once it is empty (VMPrimitiveOverrides class>>#forgetPharo13Package)"
+	"After a load: an image that had loaded an earlier version of the overrides, with the package VM-Plugins-Primitives-Overrides-Pharo13 (Pharo 13 and later; now VM-Plugins-Primitives-Overrides-Pharo12 covers Pharo 12 and 13, VM-Plugins-Primitives-Overrides-Pharo14 Pharo 14 and later), gets Pharo's ChunkReadStream>>#next back in Pharo 13, and loses that package once it is empty (VMPrimitiveOverrides class>>#forgetPharo13Package); the switch of the overrides of the enumerations of hashed collections, #loading when VM-Plugins-Primitives-Overrides-Collections-Support was loaded and the overrides not (unchanged), is set (VMPrimitiveCollectionOverrides class>>#loaded)"
 
 	(Smalltalk globals at: #VMPrimitiveOverrides ifAbsent: [ nil ]) ifNotNil: [ :c |
-		(c class canUnderstand: #forgetPharo13Package) ifTrue: [ c forgetPharo13Package ] ]
+		(c class canUnderstand: #forgetPharo13Package) ifTrue: [ c forgetPharo13Package ] ].
+	(Smalltalk globals at: #VMPrimitiveCollectionOverrides ifAbsent: [ nil ]) ifNotNil: [ :class |
+		(class class canUnderstand: #loaded) ifTrue: [ class loaded ] ]
 ]

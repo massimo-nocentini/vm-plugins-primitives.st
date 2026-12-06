@@ -1,5 +1,5 @@
 "
-I check the overrides of the enumerations of hashed collections that build a new one (`VMPrimitiveCollectionOverrides`, package `VM-Plugins-Primitives-Overrides-Collections`) against Pharo's code, which the same overrides run with the switch `VMPrimitiveCollectionOverridesActive` false (`pharo:`).
+I check the overrides of the enumerations of hashed collections that build a new one (`VMPrimitiveCollectionOverrides`, package `VM-Plugins-Primitives-Overrides-Collections`) against Pharo's code, which the same overrides run with the switch `VMPrimitiveCollectionOverrides active` false (`pharo:`).
 
 `testDifferential` builds Dictionaries, IdentityDictionaries, Sets, IdentitySets, Bags and IdentityBags of 0 to 300 keys (SmallIntegers in order and scattered, ByteStrings, ByteSymbols, Floats, LargeIntegers, nil, and mixes of them; for the dictionaries, values nil, shared or distinct; for the bags, elements that occur 1 to 3 times), in several ways (grown from `new`, `new:` their size, `new:` four times their size, with as many other keys added then removed), and runs each enumeration both ways with blocks that select every element, none, about half, or nil, and log their arguments; the enumerations of sets and bags that collect values (`Set>>#select:thenCollect:`, `#reject:thenCollect:`, `Bag>>#collect:`) collect the elements, or values of which few are distinct, or more than 64 distinct values with repetitions, among them equal values of two classes (1 and 1.0, `collapse:into:`). The answers must be equal and of the same class, hold the same keys with the same values, the same elements, the same occurrences (the same objects), new associations where Pharo's code makes new ones (`select:` copies, `collect:`, `select:thenCollect:` and `reject:thenCollect:` make new ones; `associationsSelect:` keeps the receiver's), find every element they hold, and leave the receiver as it was; the blocks must be sent the same arguments in the same order. Only the order in which an answer enumerates its elements may differ.
 
@@ -618,22 +618,87 @@ VMPrimitiveOverridesCollectionTest >> testErrors [
 
 { #category : 'tests' }
 VMPrimitiveOverridesCollectionTest >> testLoadDoits [
-	"The doits of the baseline: collectionsOverridesPreLoad declares the switch before the overrides are compiled, when it does not exist (a first load; here it exists, and is left as it is: the global variable is not removed, since the compiled overrides hold its binding); collectionsSupportPreLoad sets it to nil while -Collections-Support is loaded over a version of it (the overrides then run Pharo's code), and collectionsSupportPostLoad sets it back"
+	"The doits of the baseline: collectionsSupportPreLoad and collectionsOverridesPreLoad set (define, the first time) the switch to #loading, before the overrides are compiled (the overrides then run Pharo's code), which VMPrimitiveCollectionOverrides class>>#initialize and collectionsSupportPostLoad leave alone; collectionsOverridesPostLoad, or overridesPostLoad when the overrides were not loaded again, set it from VMPrimitiveOverrides hidden; collectionsSupportPostLoad sets a switch that is not #loading (nil after unload) from it too. The global variable is never removed: the compiled overrides hold its binding"
 
-	| baseline saved |
+	| baseline expected |
 	baseline := BaselineOfVMPluginsPrimitives new.
-	saved := VMPrimitiveCollectionOverrides active.
+	expected := VMPrimitiveOverrides hidden not.
 	[
-	baseline collectionsOverridesPreLoad.
-	self assert: VMPrimitiveCollectionOverrides active identicalTo: saved.
 	baseline collectionsSupportPreLoad.
-	self assert: VMPrimitiveCollectionOverrides active identicalTo: nil.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: #loading.
 	self assert: ((Dictionary new at: 1 put: 2; yourself) collect: [ :v | v + 1 ]) equals: (Dictionary new at: 1 put: 3; yourself).
-	baseline collectionsOverridesPreLoad.
-	self assert: VMPrimitiveCollectionOverrides active identicalTo: nil.
+	self assert: (((1 to: 100) asSet select: [ :x | x odd ]) collect: [ :x | x ]) size equals: 50.
+	VMPrimitiveCollectionOverrides initialize.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: #loading.
 	baseline collectionsSupportPostLoad.
-	self assert: VMPrimitiveCollectionOverrides active identicalTo: VMPrimitiveOverrides hidden not ] ensure: [
-		Smalltalk globals at: #VMPrimitiveCollectionOverridesActive put: saved ]
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: #loading.
+	baseline collectionsOverridesPreLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: #loading.
+	baseline collectionsOverridesPostLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: expected.
+	baseline collectionsSupportPreLoad.
+	baseline overridesPostLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: expected.
+	VMPrimitiveCollectionOverrides unload.
+	baseline collectionsSupportPostLoad.
+	self assert: VMPrimitiveCollectionOverrides active identicalTo: expected ] ensure: [
+		VMPrimitiveCollectionOverrides hidden: VMPrimitiveOverrides hidden ]
+]
+
+
+{ #category : 'tests' }
+VMPrimitiveOverridesCollectionTest >> testParkedEnumerationsSurviveTheUnload [
+	"An enumeration parked in an override's loop (its block waits) while VM-Plugins-Primitives-Overrides-Collections-Support is unloaded (VMPrimitiveCollectionOverrides class>>#unload, the extension methods of the package removed) goes on to Pharo's answer: what it sends after the wait is on the class side of VMPrimitiveCollectionOverrides, whose obsolete class keeps it (Dictionary>>#select:thenCollect: and #reject:thenCollect: at their 64th key, Bag>>#select: and #collect:, Set>>#select:thenCollect:)"
+
+	| support methods dictionary set bag blocks |
+	support := PackageOrganizer default packageNamed: 'VM-Plugins-Primitives-Overrides-Collections-Support'.
+	methods := support methods asArray reject: [ :each | each methodClass == VMPrimitiveCollectionOverrides class ].
+	dictionary := Dictionary new.
+	1 to: 200 do: [ :i | dictionary at: i put: i ].
+	set := (1 to: 2000) asSet.
+	bag := (1 to: 200) asBag.
+	blocks := {
+		          [ :wait | dictionary select: [ :v | wait value. true ] thenCollect: [ :v | v + 1 ] ].
+		          [ :wait | dictionary reject: [ :v | wait value. false ] thenCollect: [ :v | v + 1 ] ].
+		          [ :wait | bag select: [ :x | wait value. x odd ] ].
+		          [ :wait | bag collect: [ :x | wait value. x \\ 70 ] ].
+		          [ :wait | set select: [ :x | wait value. true ] thenCollect: [ :x | x ] ] }.
+	blocks do: [ :block |
+		| expected gate parked answer process |
+		expected := self pharo: [ block value: [  ] ].
+		gate := Semaphore new.
+		parked := Semaphore new.
+		process := [
+		           | count |
+		           count := 0.
+		           answer := [
+		                     self ours: [
+			                     block value: [
+				                     (count := count + 1) = 10 ifTrue: [
+					                     parked signal.
+					                     gate wait ] ] ] ]
+			                     on: Error
+			                     do: [ :error | error return: error ] ] forkAt: Processor activePriority + 1.
+		parked wait.
+		[
+		VMPrimitiveCollectionOverrides unload.
+		methods do: [ :each | each methodClass methodDict removeKey: each selector ifAbsent: [  ] ].
+		gate signal.
+		self waitUntil: [ process isTerminated ] ] ensure: [
+			methods do: [ :each | each methodClass methodDict at: each selector put: each ].
+			VMPrimitiveCollectionOverrides initialize ].
+		self deny: (answer isKindOf: Error) description: answer printString.
+		self assert: answer equals: expected ]
+]
+
+{ #category : 'helpers' }
+VMPrimitiveOverridesCollectionTest >> waitUntil: aBlock [
+
+	| deadline |
+	deadline := Time millisecondClockValue + 10000.
+	[ aBlock value ] whileFalse: [
+		Time millisecondClockValue > deadline ifTrue: [ ^ self fail: 'timed out' ].
+		(Delay forMilliseconds: 2) wait ]
 ]
 
 { #category : 'tests' }
@@ -669,6 +734,10 @@ VMPrimitiveOverridesCollectionTest >> testPackages [
 	           , { (Set >> #presizedSelect:). (Set >> #presizedSelect:thenCollect:). (Set >> #presizedReject:thenCollect:). (Bag >> #presizedSelect:). (Bag >> #presizedCollect:). (Bag >> #presizeContentsToHold:). (Bag >> #presizableContents) }.
 	helpers do: [ :each | self assert: each package name equals: 'VM-Plugins-Primitives-Overrides-Collections-Support' ].
 	self assert: VMPrimitiveCollectionOverrides package name equals: 'VM-Plugins-Primitives-Overrides-Collections-Support'.
+	"VMPrimitiveCollectionOverrides class>>#contentsOf: reads Bag's contents as its first instance variable"
+	self assert: (Bag instVarIndexFor: #contents ifAbsent: [ 0 ]) equals: 1.
+	self assert: (VMPrimitiveCollectionOverrides contentsOf: (Bag with: 3)) class identicalTo: Dictionary.
+	self assert: ((VMPrimitiveCollectionOverrides contentsOf: (Bag with: 3)) at: 3) equals: 1.
 	self assert: (Set superclass lookupSelector: #select:) identicalTo: Collection >> #select:.
 	self assert: (Bag superclass lookupSelector: #select:) identicalTo: Collection >> #select:.
 	self assert: (Set superclass lookupSelector: #select:thenCollect:) identicalTo: Collection >> #select:thenCollect:.
