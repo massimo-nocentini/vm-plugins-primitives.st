@@ -599,14 +599,14 @@ CallbackKitTest >> testChangedDestinationsAreRefused [
 	values := Array new: 10.
 	op := self operationFor: [ :i :bytes |
 		      copy := op buffers.
-		      copy at: 1 put: (Array new: 10) beReadOnlyObject.
+		      copy at: 1 put: ((Array new: 10) beReadOnlyObject; yourself).
 		      i ].
 	self assert: (op run: [ self prims primSink: 10 into: values tag: 1 every: 5 bigBytes: 0 op: op ]) equals: 10.
 	self deny: copy identicalTo: (op instVarNamed: #buffers).
 	self assert: (values at: 8) equals: { 8 }.
 	#( #readOnly #small #bytes ) do: [ :mode |
 		values := Array new: 10.
-		readOnly := (Array new: 10) beReadOnlyObject.
+		readOnly := (Array new: 10) beReadOnlyObject; yourself.
 		op := self operationFor: [ :i :bytes |
 			      | buffers |
 			      buffers := op instVarNamed: #buffers.
