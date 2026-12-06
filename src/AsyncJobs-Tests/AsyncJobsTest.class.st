@@ -396,6 +396,34 @@ AsyncJobsTest >> testSubmitterTerminatedAfterThePrimitive [
 ]
 
 { #category : 'tests' }
+AsyncJobsTest >> testWaiterTerminatedAsItRegisters [
+	"A waiter terminated right after its Semaphore was registered, back in the waiting method and before its wait (stepped there; a stop inside the critical: of the registration would leave the simulated Mutex owned by the stepping process): nothing stays registered, and the job is not held, for wait and waitTimeout: alike"
+
+	#( #waitUntilDone #waitTimeout: ) do: [ :selector |
+		| job process steps found |
+		self requirePlugin.
+		job := self spin: 3000000.
+		process := [ selector == #waitUntilDone
+			             ifTrue: [ job waitUntilDone ]
+			             ifFalse: [ job waitTimeout: 10000 ] ] newProcess.
+		process priority: Processor userBackgroundPriority.
+		steps := 0.
+		found := false.
+		[ found or: [ steps > 100000 ] ] whileFalse: [
+			(process suspendedContext homeMethod == (AsyncJob >> selector) and: [
+				 (job instVarNamed: #waiters) ifNil: [ false ] ifNotNil: [ :list | list notEmpty ] ])
+				ifTrue: [ found := true ]
+				ifFalse: [
+					process step.
+					steps := steps + 1 ] ].
+		self assert: found.
+		process terminate.
+		self assert: ((job instVarNamed: #waiters) ifNil: [ 0 ] ifNotNil: [ :list | list size ]) equals: 0.
+		self assert: (AsyncJobs info at: #held) equals: 0.
+		job discard ]
+]
+
+{ #category : 'tests' }
 AsyncJobsTest >> testErrorsSession [
 
 	self assert: AsyncJobStale new isFromEarlierSession.

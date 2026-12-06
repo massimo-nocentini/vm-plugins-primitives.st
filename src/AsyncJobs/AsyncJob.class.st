@@ -40,13 +40,16 @@ Class {
 }
 
 { #category : 'private' }
-AsyncJob >> addWaiter [
-	"A new Semaphore that my end signals, or nil when I finished. While a process waits on it, AsyncJobs holds me: the waiting process is reachable only through me (my waiters, then the Semaphore it waits on) and I only through it, and Jobs holds me weakly, so a process forked to wait, which nothing else references, would be collected with me at the next full garbage collection, its ensure: blocks never run"
+AsyncJob >> addWaiter: aSemaphore [
+	"Register aSemaphore, which my end signals: true, or false when I finished. While a process waits on it, AsyncJobs holds me: the waiting process is reachable only through me (my waiters, then the Semaphore it waits on) and I only through it, and Jobs holds me weakly, so a process forked to wait, which nothing else references, would be collected with me at the next full garbage collection, its ensure: blocks never run. The waits make aSemaphore first and register it inside the block whose unwinding removes it (removeWaiter:), so that a waiter terminated at any point leaves nothing registered"
 
 	^ AsyncJobs critical: [
-		  self isFinishedState ifFalse: [
-			  AsyncJobs hold: self.
-			  (waiters ifNil: [ waiters := OrderedCollection new ]) add: Semaphore new ] ]
+		  self isFinishedState
+			  ifTrue: [ false ]
+			  ifFalse: [
+				  AsyncJobs hold: self.
+				  (waiters ifNil: [ waiters := OrderedCollection new ]) add: aSemaphore.
+				  true ] ]
 ]
 
 { #category : 'private' }
@@ -245,7 +248,7 @@ AsyncJob >> progress [
 
 { #category : 'private' }
 AsyncJob >> removeWaiter: aSemaphore [
-	"A waiter left before my end (terminated, timed out): forget its Semaphore; AsyncJobs stops holding me when no process waits for me and I have no whenDone: block"
+	"A waiter left before my end (terminated, timed out), or was not registered (I had finished, or it was terminated before): forget its Semaphore; AsyncJobs stops holding me when no process waits for me and I have no whenDone: block"
 
 	AsyncJobs critical: [
 		waiters ifNotNil: [
@@ -367,9 +370,8 @@ AsyncJob >> waitUntilDone [
 	AsyncJobs checkMayWait.
 	AsyncJobs ensureDispatcher.
 	AsyncJobs kickStepper.
-	mine := self addWaiter.
-	mine ifNil: [ ^ self ].
-	[ mine wait ] ifCurtailed: [ self removeWaiter: mine ]
+	mine := Semaphore new.
+	[ (self addWaiter: mine) ifTrue: [ mine wait ] ] ifCurtailed: [ self removeWaiter: mine ]
 ]
 
 { #category : 'waiting' }
@@ -381,9 +383,8 @@ AsyncJob >> waitTimeout: milliseconds [
 	(Processor activeProcess == AsyncJobs dispatcherProcess or: [ VMServices mayWait not ]) ifTrue: [ ^ false ].
 	AsyncJobs ensureDispatcher.
 	AsyncJobs kickStepper.
-	mine := self addWaiter.
-	mine ifNil: [ ^ true ].
-	[ mine waitTimeoutMilliseconds: milliseconds ] ensure: [ self removeWaiter: mine ].
+	mine := Semaphore new.
+	[ (self addWaiter: mine) ifTrue: [ mine waitTimeoutMilliseconds: milliseconds ] ] ensure: [ self removeWaiter: mine ].
 	^ self isDone
 ]
 
