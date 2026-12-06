@@ -124,12 +124,17 @@ CallbackKitOperation >> buffers [
 
 { #category : 'running' }
 CallbackKitOperation >> close [
-	"Abort my library call if it is live: the plugin resumes it with abort answers until it returns, and frees its stack. Answer the result of the library call (an Integer), or nil when I had no live operation (idempotent). A later send of the primitive with me signals CallbackKitAborted; a later run: starts afresh"
+	"Abort my library call if it is live: the plugin resumes it with abort answers until it returns, and frees its stack. Answer the result of the library call (an Integer), or nil when I had no live operation (idempotent). A later send of the primitive with me signals CallbackKitAborted; a later run: starts afresh.
+	A plugin may refuse the close (CallbackKitError, and I stay live): an operation of the same library handle started inside one of my blocks is still live, and must end first (SQLite: a statement of my connection run by one of my blocks), as an unwinding process ends them anyway, innermost first"
 
+	| result |
 	id = 0 ifTrue: [ ^ nil ].
+	session == CurrentSession ifFalse: [
+		closed := true.
+		^ nil ].
+	result := primitives primCallbackClose: self.
 	closed := true.
-	session == CurrentSession ifFalse: [ ^ nil ].
-	^ primitives primCallbackClose: self
+	^ result
 ]
 
 { #category : 'failures' }

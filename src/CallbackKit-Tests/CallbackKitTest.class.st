@@ -415,6 +415,23 @@ CallbackKitTest >> testProcessInTheBlock [
 ]
 
 { #category : 'tests' }
+CallbackKitTest >> testRefusedCloseKeepsTheOperationLive [
+	"A close the plugin refuses (an operation nested in this one on the same library handle is live) signals CallbackKitError and leaves the operation live: its run: and its later close still work"
+
+	| op |
+	op := CallbackKitOperation primitives: CallbackKitTestRefusingPrimitives registry: CallbackKitRegistry new.
+	op instVarNamed: #id put: 12345.
+	self assert: op isLive.
+	self should: [ op close ] raise: CallbackKitError.
+	self assert: op isLive.
+	self deny: op isClosed.
+	op primitives: CallbackKitTestMissingPrimitives.
+	self assert: op close isNil.
+	self assert: op isClosed.
+	self deny: op isLive
+]
+
+{ #category : 'tests' }
 CallbackKitTest >> testRestartOfAnswerPendingRequest [
 	"The Restart of the debugger on answerPendingRequest (the sender of the block's context) evaluates the block again for the request the library waits for: the result is right, and the library got one answer per request"
 

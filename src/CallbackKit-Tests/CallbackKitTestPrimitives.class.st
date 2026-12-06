@@ -80,6 +80,9 @@ CallbackKitTestPrimitives class >> primCallbackClose: anOperation [
 
 	<primitive: 'primitiveCallbackClose' module: 'CallbackKitTestPlugin' error: ec>
 	ec == #'not found' ifTrue: [ ^ nil ].
+	ec == #'inappropriate operation' ifTrue: [
+		^ (CallbackKitError new operation: anOperation) signal:
+			  'an operation started inside a block of this one on the same library handle is live: close it first' ].
 	^ CallbackKitError signal: 'primitiveCallbackClose failed: ' , ec printString
 ]
 
