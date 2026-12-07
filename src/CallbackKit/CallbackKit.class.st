@@ -11,6 +11,8 @@ Each plugin that uses the kit has the kit's two primitives, which its primitives
 - `liveOperationsFor: aPrimitivesClass`: the number of live operations of the plugin.
 
 I am a system class of the SessionManager: at a resuming start (`startUp: true`) the plugins hold no operation of the earlier session, so I start a new session of the operations (`CallbackKitOperation class>>#newSession`): an operation whose caller was saved in a block signals `CallbackKitStale` when the block returns (it is checked after the block; a resend that slips past that check, sent right at the restart, finds no operation with its id in the plugin, whose ids carry a nonce drawn at each start, and signals `CallbackKitStale` as well). I also forget the backends. Nothing is done at quit: the plugins' Smalltalk sides close their own live operations (sqlite.st's `closeAll`).
+
+What it costs (pharo-vm gate G-C, native Cog VM, 2026-12-06): a callback 224 ns, a SQLite function 377 ns per row, a SQLite collation of 100,000 rows 763 ms, a PCRE2 callout 754-777 ns (the last two above the gate's 0.6 s and 0.5 us, accepted). pharo-vm's `docs/CallbackKit.md` has the rules of the kit, the fetch-time rule, the two clocks and the whole gate.
 "
 Class {
 	#name : 'CallbackKit',
