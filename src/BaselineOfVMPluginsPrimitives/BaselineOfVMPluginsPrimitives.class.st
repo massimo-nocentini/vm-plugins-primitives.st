@@ -19,6 +19,9 @@ I load the Smalltalk side of the UtilsPlugin of the Pharo VM (pharo-vm, `plugins
 - `VM-Plugins-Services` (group `Services`, opt-in, not in `default`): what the Smalltalk sides of several plugins share about the VM: `VMServices class>>#mayWait` (false on WebAssembly while an FFI callback runs, natively always true) and the error `VMWaitInCallback`;
 - `AsyncJobs` (group `Async`, opt-in, not in `default`; it requires `VM-Plugins-Services`): the image's half of the asynchronous jobs of the VM core (pharo-vm, `plugins/AsyncJobsPlugin`, `docs/AsyncJobs.md`): `AsyncJobs` (the pool, its dispatcher, the sessions), `AsyncJob`, `AsyncJobsPrimitives` and the errors `AsyncJobError`, `AsyncJobFailed`, `AsyncJobCancelled`, `AsyncJobStale`, `AsyncJobsLimit`, `AsyncJobsUnavailable`; the plugins with jobs of their own (the ZstdPlugin) build on it;
 - `AsyncJobs-Tests` (group `AsyncTests`): its tests, on the probe jobs of the `AsyncJobsPlugin`, which skip when the VM has not got it (but those of the unavailable case).
+- `CallbackKit` (group `Callbacks`, opt-in, not in `default`): the image's half of the callback kit (pharo-vm, `plugins/CallbackKit`, `docs/CallbackKit.md`), with which a plugin's library calls back into the image in the middle of a primitive (SQL functions and collations, regex callouts): `CallbackKitOperation` (runs a callback-capable primitive, evaluating each request's block in the calling process), `CallbackKitRegistry` (the blocks), `CallbackKit` (backends, sessions) and the errors `CallbackKitError`, `CallbackKitAborted`, `CallbackKitStale`, `CallbackKitTooDeep`, `CallbackKitBadAnswer`, `CallbackKitWrongThread`, `CallbackKitUnavailable`; the `Callbacks` group of sqlite.st builds on it;
+- `CallbackKit-Tests` (group `CallbacksTests`): its tests, on the `CallbackKitTestPlugin` of the VM, which skip when the plugin has no backend (WebAssembly) or the VM has not got it (but those of the unavailable case);
+- `CallbackKit-Benchmarks` (group `CallbacksBenchmarks`, opt-in; it requires `CallbackKit-Tests`): `CallbackKitBenchmark`, the cost of a callback of the kit (M1 of gate G-C) and of an operation, on the `CallbackKitTestPlugin`.
 
 ```smalltalk
 Metacello new
@@ -28,7 +31,7 @@ Metacello new
 	load
 ```
 
-and, for the Cairo packages, `load: #( 'Cairo' )` (or `#( 'Cairo' 'CairoTests' )`); for the overrides, `load: #( 'Overrides' )`; for the asynchronous jobs, `load: #( 'Async' )` (or `#( 'Async' 'AsyncTests' )`; a group cannot have the name of a package, so the group of the package `AsyncJobs` is `Async`).
+and, for the Cairo packages, `load: #( 'Cairo' )` (or `#( 'Cairo' 'CairoTests' )`); for the overrides, `load: #( 'Overrides' )`; for the asynchronous jobs, `load: #( 'Async' )` (or `#( 'Async' 'AsyncTests' )`; a group cannot have the name of a package, so the group of the package `AsyncJobs` is `Async`); for the callback kit, `load: #( 'Callbacks' )` (or `#( 'Callbacks' 'CallbacksTests' )`, the group of the package `CallbackKit` being `Callbacks` for the same reason; `CallbacksBenchmarks` for `CallbackKitBenchmark`).
 "
 Class {
 	#name : 'BaselineOfVMPluginsPrimitives',
@@ -102,6 +105,10 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			package: 'AsyncJobs' with: [ spec requires: #( 'VM-Plugins-Services' ) ];
 			package: 'AsyncJobs-Tests' with: [ spec requires: #( 'AsyncJobs' ) ].
 		spec
+			package: 'CallbackKit';
+			package: 'CallbackKit-Tests' with: [ spec requires: #( 'CallbackKit' ) ];
+			package: 'CallbackKit-Benchmarks' with: [ spec requires: #( 'CallbackKit-Tests' ) ].
+		spec
 			group: 'Core' with: #( 'VM-Plugins-Primitives' );
 			group: 'Tests' with: #( 'VM-Plugins-Primitives-Tests' );
 			group: 'Cairo' with: #( 'VM-Plugins-Primitives-Cairo' );
@@ -112,6 +119,9 @@ BaselineOfVMPluginsPrimitives >> baseline: spec [
 			group: 'Services' with: #( 'VM-Plugins-Services' );
 			group: 'Async' with: #( 'AsyncJobs' );
 			group: 'AsyncTests' with: #( 'AsyncJobs-Tests' );
+			group: 'Callbacks' with: #( 'CallbackKit' );
+			group: 'CallbacksTests' with: #( 'CallbackKit-Tests' );
+			group: 'CallbacksBenchmarks' with: #( 'CallbackKit-Benchmarks' );
 			group: 'default' with: #( 'Core' 'Tests' ).
 		spec postLoadDoIt: #overridesPostLoad ].
 	"ChunkReadStream's loop is #basicNextChunk in Pharo 12 and 13, #next in Pharo 14 and later; the sources are read by SourceFileArray in Pharo 12 and 13, by FilesSourcesManager in Pharo 14 and later"
